@@ -104,6 +104,14 @@ class TestCampusBridge(unittest.TestCase):
         self.assertTrue(links["flclash_deeplink"].startswith("flclash://install-config?url="))
         self.assertIn(quote(links["sub_url"], safe=""), links["flclash_deeplink"])
 
+        self.assertTrue(clash_profiles.is_campus_host("one.hfut.edu.cn"))
+        self.assertTrue(clash_profiles.is_campus_host("172.31.243.207"))
+        self.assertTrue(clash_profiles.is_campus_host("cnki.net", include_academic=True))
+        self.assertFalse(clash_profiles.is_campus_host("cnki.net", include_academic=False))
+        self.assertFalse(clash_profiles.is_campus_host("www.gstatic.com"))
+        self.assertFalse(clash_profiles.is_campus_host("webvpn.hfut.edu.cn"))
+        self.assertFalse(clash_profiles.is_campus_host("cas.hfut.edu.cn"))
+
     def test_cert_manager_and_ocr_and_secret(self):
         with tempfile.TemporaryDirectory() as tmp:
             cm = cert_manager.CertManager(Path(tmp))

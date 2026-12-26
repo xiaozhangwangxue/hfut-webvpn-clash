@@ -65,10 +65,42 @@ def get_data_dir() -> Path:
     return data_dir
 
 
-def resolve_webvpn_ip() -> str:
-    """通过阿里 DoH 查询 webvpn.hfut.edu.cn 真实公网 IP，避免被本地代理 FakeIP 劫持。"""
+def resolve_real_ip(host: str, fallback: str = "") -> str:
+    """优先走真实 DNS，若命中 Clash FakeIP (198.18.0.0/15) 则回退阿里 DoH 解析真实公网 IP。"""
+    import ipaddress
     import socket
 
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        return host.strip("[]")
+    except ValueError:
+        pass
+
+    try:
+        ip = socket.gethostbyname(host)
+        if ip and not ipaddress.ip_address(ip) in ipaddress.ip_network("198.18.0.0/15"):
+            return ip
+    except Exception:
+        pass
+
+    try:
+        ctx = ssl.create_default_context(cafile=certifi.where())
+        req = urllib.request.Request(
+            f"https://dns.alidns.com/resolve?name={urllib.parse.quote(host)}&type=A",
+            headers={"Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=4, context=ctx) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            for ans in data.get("Answer") or []:
+                if ans.get("type") == 1 and ans.get("data"):
+                    return ans["data"]
+    except Exception:
+        pass
+    return fallback or host
+
+
+def resolve_webvpn_ip() -> str:
+    """通过阿里 DoH 查询 webvpn.hfut.edu.cn 真实公网 IP，避免被本地代理 FakeIP 劫持。"""
     try:
         ctx = ssl.create_default_context(cafile=certifi.where())
         req = urllib.request.Request(
@@ -82,13 +114,7 @@ def resolve_webvpn_ip() -> str:
                     return ans["data"]
     except Exception:
         pass
-    try:
-        ip = socket.gethostbyname(WEBVPN_HOST)
-        if ip and not ip.startswith("198.18."):
-            return ip
-    except Exception:
-        pass
-    return WEBVPN_DEFAULT_IP
+    return resolve_real_ip(WEBVPN_HOST, fallback=WEBVPN_DEFAULT_IP)
 
 
 class DirectWebVPNResolver(aiohttp.abc.AbstractResolver):

@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector
 
-from auth_helper import DirectWebVPNResolver
+from auth_helper import DirectWebVPNResolver, resolve_real_ip
 from cert_manager import CertManager
 from clash_profiles import (
     build_clash_yaml,
@@ -28,6 +28,7 @@ from clash_profiles import (
     build_import_links,
     build_pac_js,
     build_provider_yaml,
+    is_campus_host,
 )
 from wrdvpn_cipher import (
     WEBVPN_DEFAULT_IP,
@@ -354,6 +355,7 @@ class BridgeServer:
         self.ok_requests = 0
         self.bytes_proxied = 0
         self.recent_traffic: deque[dict] = deque(maxlen=60)
+        self._tls_warn_ts: dict[str, float] = {}
 
     def _log(self, msg: str) -> None:
         try:
@@ -477,8 +479,11 @@ class BridgeServer:
         port: int,
         initial_bytes: bytes = b"",
     ) -> None:
-        """对 webvpn.hfut.edu.cn / cas.hfut.edu.cn 等直连目标做原生 TCP 透传，避免证书或循环拦截。"""
-        remote_host = self.webvpn_ip if host.lower() == WEBVPN_HOST and self.webvpn_ip else host
+        """对非校内公网域名（如 FlClash 测速 www.gstatic.com）或 webvpn/cas 自身做零 MITM 原生 TCP 透传。"""
+        if host.lower() == WEBVPN_HOST and self.webvpn_ip:
+            remote_host = self.webvpn_ip
+        else:
+            remote_host = await asyncio.to_thread(resolve_real_ip, host, host)
         rem_r, rem_w = await asyncio.wait_for(asyncio.open_connection(remote_host, port), timeout=10.0)
         if initial_bytes:
             rem_w.write(initial_bytes)
@@ -584,51 +589,64 @@ class BridgeServer:
         headers: list[tuple[str, str]],
         body: bytes,
     ) -> bool:
-        """执行单次校内 HTTP/HTTPS -> WebVPN 转发并写回响应；返回是否继续保持 keep-alive。"""
+        """执行单次 HTTP/HTTPS 请求转发（校内走 WebVPN 透明重写，非校内公网直连透传）；返回是否保持 keep-alive。"""
         assert self._session is not None
         t0 = time.monotonic()
 
-        cookie = await self._ensure_cookie()
-        if not cookie:
-            await self._send_http_error(stream, 503, "Service Unavailable", "尚未登录 WebVPN，请先在桌面端登录获取 Cookie。")
-            return False
-
-        # 若客户端请求的是 /wengine-vpn/... 静态资源，直接映射回 WebVPN 根目录
-        if path_qs.startswith("/wengine-vpn/"):
-            target_url = f"{WEBVPN_ORIGIN}{path_qs}"
-        else:
-            target_url = build_webvpn_url(scheme, host, port, path_qs)
-
+        via_webvpn = is_campus_host(host, include_academic=self.include_academic)
         hmap_low = {k.lower(): v for k, v in headers}
-        if "websocket" in hmap_low.get("upgrade", "").lower():
-            await self._handle_websocket_upgrade(stream, scheme, host, port, path_qs, headers, cookie)
-            self._record_traffic("WS", f"{scheme}://{host}:{port}{path_qs}", 101, int((time.monotonic() - t0) * 1000), 0)
-            return False
-
         client_close = "close" in hmap_low.get("connection", "").lower()
-
         req_headers: dict[str, str] = {}
         client_cookie = ""
-        for k, v in headers:
-            lk = k.lower()
-            if lk in HOP_BY_HOP_REQ:
-                continue
-            if lk == "cookie":
-                client_cookie = v
-                continue
-            if lk == "origin":
-                req_headers["Origin"] = WEBVPN_ORIGIN
-                continue
-            if lk == "referer":
-                ref = urlsplit(v)
-                if ref.scheme in ("http", "https") and ref.netloc:
-                    rh, rp = parse_target_authority(ref.netloc, ref.scheme)
-                    rpath = ref.path + (f"?{ref.query}" if ref.query else "")
-                    req_headers["Referer"] = build_webvpn_url(ref.scheme, rh, rp, rpath or "/")
-                continue
-            req_headers[k] = v
 
-        req_headers["Cookie"] = f"{cookie}; {client_cookie}" if client_cookie else cookie
+        if via_webvpn:
+            cookie = await self._ensure_cookie()
+            if not cookie:
+                await self._send_http_error(stream, 503, "Service Unavailable", "尚未登录 WebVPN，请先在桌面端登录获取 Cookie。")
+                return False
+
+            if path_qs.startswith("/wengine-vpn/"):
+                target_url = f"{WEBVPN_ORIGIN}{path_qs}"
+            else:
+                target_url = build_webvpn_url(scheme, host, port, path_qs)
+
+            if "websocket" in hmap_low.get("upgrade", "").lower():
+                await self._handle_websocket_upgrade(stream, scheme, host, port, path_qs, headers, cookie)
+                self._record_traffic("WS", f"{scheme}://{host}:{port}{path_qs}", 101, int((time.monotonic() - t0) * 1000), 0)
+                return False
+
+            for k, v in headers:
+                lk = k.lower()
+                if lk in HOP_BY_HOP_REQ:
+                    continue
+                if lk == "cookie":
+                    client_cookie = v
+                    continue
+                if lk == "origin":
+                    req_headers["Origin"] = WEBVPN_ORIGIN
+                    continue
+                if lk == "referer":
+                    ref = urlsplit(v)
+                    if ref.scheme in ("http", "https") and ref.netloc:
+                        rh, rp = parse_target_authority(ref.netloc, ref.scheme)
+                        rpath = ref.path + (f"?{ref.query}" if ref.query else "")
+                        req_headers["Referer"] = build_webvpn_url(ref.scheme, rh, rp, rpath or "/")
+                    continue
+                req_headers[k] = v
+
+            req_headers["Cookie"] = f"{cookie}; {client_cookie}" if client_cookie else cookie
+        else:
+            cookie = ""
+            real_ip = await asyncio.to_thread(resolve_real_ip, host, host)
+            is_def = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
+            host_hdr = host if is_def else f"{host}:{port}"
+            ip_fmt = f"[{real_ip}]" if ":" in real_ip and not real_ip.startswith("[") else real_ip
+            target_url = f"{scheme}://{ip_fmt}:{port}{path_qs}"
+            for k, v in headers:
+                if k.lower() not in HOP_BY_HOP_REQ:
+                    req_headers[k] = v
+            req_headers["Host"] = host_hdr
+
         # 统一禁用上游压缩，既便于流式透传字节一致，也避免压缩正文损坏或分块重算复杂化
         req_headers["Accept-Encoding"] = "identity"
 
@@ -646,7 +664,7 @@ class BridgeServer:
                     allow_redirects=False,
                 ) as upstream:
                     loc = upstream.headers.get("Location") or ""
-                    if is_webvpn_login_redirect(upstream.status, loc):
+                    if via_webvpn and is_webvpn_login_redirect(upstream.status, loc):
                         if attempt == 0:
                             new_ck = await self._try_refresh_cookie(cookie)
                             if new_ck:
@@ -664,18 +682,18 @@ class BridgeServer:
                         lk = k.lower()
                         if lk in HOP_BY_HOP_RESP or lk == "set-cookie":
                             continue
-                        if lk == "location":
+                        if lk == "location" and via_webvpn:
                             resp_hdrs.append((k, unwrap_webvpn_url(v)))
                             continue
                         resp_hdrs.append((k, v))
 
                     for raw_sc in upstream.headers.getall("Set-Cookie", []):
-                        rewritten_sc = rewrite_set_cookie(raw_sc, host, scheme)
+                        rewritten_sc = rewrite_set_cookie(raw_sc, host, scheme) if via_webvpn else raw_sc
                         if rewritten_sc:
                             resp_hdrs.append(("Set-Cookie", rewritten_sc))
 
                     ctype = upstream.headers.get("Content-Type") or ""
-                    is_html = "text/html" in ctype.lower()
+                    is_html = via_webvpn and "text/html" in ctype.lower()
                     orig_cl = upstream.headers.get("Content-Length")
 
                     if is_html and method != "HEAD" and (orig_cl is None or (orig_cl.isdigit() and int(orig_cl) <= 4 * 1024 * 1024)):
@@ -785,8 +803,8 @@ class BridgeServer:
             writer.close()
             return
 
-        # 针对 WebVPN / CAS 自身域名直接透传（绕过 FakeIP 直连公网 IP），不叠加 MITM
-        if host.lower() in (WEBVPN_HOST, "cas.hfut.edu.cn"):
+        # 非校内目标（如 FlClash 测速 www.gstatic.com:443、日常公网网站）及 webvpn/cas 自身：直接原生透传，不做 MITM
+        if not is_campus_host(host, include_academic=self.include_academic):
             await self._splice_direct_tcp(reader, writer, host, port, initial_bytes=peek)
             return
 
@@ -798,7 +816,16 @@ class BridgeServer:
                 await stream.handshake_if_tls()
                 await self._serve_http_over_tunnel(stream, "https", host, port)
             except Exception as e:
-                self._log(f"HTTPS 隧道关闭 ({host}:{port}): {e or type(e).__name__}")
+                err_txt = str(e or type(e).__name__)
+                if "BAD_CERTIFICATE" in err_txt or "CERTIFICATE_UNKNOWN" in err_txt:
+                    now_ts = time.monotonic()
+                    if now_ts - self._tls_warn_ts.get(host, 0.0) > 10.0:
+                        self._tls_warn_ts[host] = now_ts
+                        self._log(
+                            f"提示：{host} 的 HTTPS 证书尚未被系统信任，请点击界面右下「一键信任根证书 (支持 HTTPS)」后重试。"
+                        )
+                else:
+                    self._log(f"HTTPS 隧道关闭 ({host}:{port}): {err_txt}")
             finally:
                 await stream.close()
             return

@@ -5,6 +5,7 @@ FlClash / Clash Meta (Mihomo) / Surge / PAC 订阅配置与一键导入链接生
 - 生成 Proxy Provider YAML 与标准 PAC 脚本
 """
 
+import ipaddress
 from typing import Optional
 from urllib.parse import quote
 
@@ -39,6 +40,25 @@ CAMPUS_CIDRS = (
     "210.45.240.0/20",
     "121.251.16.0/20",
 )
+
+_CAMPUS_NETS = tuple(ipaddress.ip_network(c) for c in CAMPUS_CIDRS)
+
+
+def is_campus_host(host: str, include_academic: bool = True) -> bool:
+    """判断目标主机是否属于需要经 WebVPN 穿透的校内/学术资源（排除 webvpn/cas 自身）。"""
+    h = host.strip().lower().strip("[]").rstrip(".")
+    if not h or h in ("webvpn.hfut.edu.cn", "cas.hfut.edu.cn"):
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(h)
+        return any(ip_obj in net for net in _CAMPUS_NETS)
+    except ValueError:
+        pass
+    if h == "hfut.edu.cn" or h.endswith(".hfut.edu.cn"):
+        return True
+    if include_academic:
+        return any(h == d or h.endswith(f".{d}") for d in ACADEMIC_DOMAINS)
+    return False
 
 DIRECT_ANTI_LOOP_RULES = (
     "DOMAIN-SUFFIX,webvpn.hfut.edu.cn,DIRECT",
