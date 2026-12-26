@@ -28,6 +28,7 @@ from auth_helper import (
     SERVICE_URL,
     fetch_webvpn_cookie,
     get_data_dir,
+    get_lan_ip,
     is_autostart_enabled,
     protect_secret,
     resolve_webvpn_ip,
@@ -46,17 +47,6 @@ def get_resource_path(rel_path: str) -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         return Path(sys._MEIPASS) / rel_path
     return Path(__file__).resolve().parent / rel_path
-
-
-def get_lan_ip() -> str:
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("223.5.5.5", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
-        return "127.0.0.1"
 
 
 class HFUTClashBridgeApp:
@@ -112,17 +102,25 @@ class HFUTClashBridgeApp:
     def _load_config(self) -> dict:
         if self.config_file.exists():
             try:
-                return json.loads(self.config_file.read_text(encoding="utf-8"))
+                cfg = json.loads(self.config_file.read_text(encoding="utf-8"))
+                if cfg.get("config_ver", 1) < 2:
+                    cfg["allow_lan"] = True
+                    cfg["config_ver"] = 2
+                    if not cfg.get("auth_token"):
+                        cfg["auth_token"] = secrets.token_urlsafe(12)
+                    self.config_file.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+                return cfg
             except Exception:
                 pass
         return {
             "username": "",
             "password_enc": "",
             "port": DEFAULT_PORT,
-            "allow_lan": False,
+            "allow_lan": True,
+            "config_ver": 2,
             "include_academic": True,
             "auto_refresh": True,
-            "auth_token": "",
+            "auth_token": secrets.token_urlsafe(12),
             "last_refresh_ts": 0,
             "last_refresh_date": "",
         }
@@ -226,7 +224,7 @@ class HFUTClashBridgeApp:
         self.var_port = tk.StringVar(value=str(self.config.get("port", DEFAULT_PORT)))
         ttk.Entry(port_row, textvariable=self.var_port, width=8).pack(side=tk.LEFT, padx=(4, 14))
 
-        self.var_lan = tk.BooleanVar(value=bool(self.config.get("allow_lan", False)))
+        self.var_lan = tk.BooleanVar(value=bool(self.config.get("allow_lan", True)))
         ttk.Checkbutton(
             port_row,
             text="允许局域网设备导入 (0.0.0.0)",
@@ -282,11 +280,12 @@ class HFUTClashBridgeApp:
 
         sub_row = ttk.Frame(link_box)
         sub_row.pack(fill=tk.X, pady=(6, 0))
-        self.var_sub_url = tk.StringVar(value=self._current_links()["sub_url"])
+        self.var_sub_url = tk.StringVar(value=self._current_links()["lan_sub_url"] if self.config.get("allow_lan", True) else self._current_links()["sub_url"])
         ttk.Entry(sub_row, textvariable=self.var_sub_url, state="readonly").pack(
             side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8)
         )
-        ttk.Button(sub_row, text="复制订阅链接", command=self.copy_sub_url).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(sub_row, text="复制本机订阅", command=self.copy_sub_url).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(sub_row, text="复制局域网订阅", command=self.copy_lan_sub_url).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(sub_row, text="复制共存覆写脚本", command=self.copy_override_js).pack(side=tk.LEFT)
 
         ca_row = ttk.Frame(link_box)
@@ -330,13 +329,19 @@ class HFUTClashBridgeApp:
 
     def _current_links(self) -> dict[str, str]:
         port = self._current_port()
-        allow_lan = bool(self.var_lan.get()) if hasattr(self, "var_lan") else bool(self.config.get("allow_lan"))
+        allow_lan = bool(self.var_lan.get()) if hasattr(self, "var_lan") else bool(self.config.get("allow_lan", True))
         include_acad = (
             bool(self.var_academic.get()) if hasattr(self, "var_academic") else bool(self.config.get("include_academic", True))
         )
-        host = get_lan_ip() if allow_lan else "127.0.0.1"
+        lan_host = get_lan_ip() if allow_lan else ""
         tok = self._ensure_lan_token() if allow_lan else ""
-        return build_import_links(host=host, port=port, include_academic=include_acad, token=tok)
+        return build_import_links(
+            host="127.0.0.1",
+            port=port,
+            include_academic=include_acad,
+            token=tok,
+            lan_host=lan_host,
+        )
 
     def log(self, msg: str) -> None:
         ts = datetime.datetime.now().strftime("%H:%M:%S")
@@ -356,7 +361,8 @@ class HFUTClashBridgeApp:
     def _update_status(self, text: str) -> None:
         def _set():
             self.var_status.set(text)
-            self.var_sub_url.set(self._current_links()["sub_url"])
+            links = self._current_links()
+            self.var_sub_url.set(links["lan_sub_url"] if self.var_lan.get() else links["sub_url"])
 
         try:
             self.root.after(0, _set)
@@ -495,12 +501,13 @@ class HFUTClashBridgeApp:
     def _refresh_status_label(self) -> None:
         has_cookie = bool(self._read_cookie())
         port = self._current_port()
+        lan_tip = f" · 局域网 {get_lan_ip()}:{port}" if self.config.get("allow_lan", True) else ""
         if has_cookie:
             last_ts = float(self.config.get("last_refresh_ts") or 0)
             t_str = datetime.datetime.fromtimestamp(last_ts).strftime("%m-%d %H:%M") if last_ts else "刚刚"
-            self._update_status(f"运行中（Cookie 就绪，最近刷新 {t_str}）· 网关端口 {port}")
+            self._update_status(f"运行中（Cookie 就绪，最近刷新 {t_str}）· 本机 {port}{lan_tip}")
         else:
-            self._update_status(f"网关待命（请先登录获取 WebVPN Cookie）· 端口 {port}")
+            self._update_status(f"网关待命（请先登录获取 WebVPN Cookie）· 本机 {port}{lan_tip}")
 
     def on_trust_ca_click(self) -> None:
         def _worker():
@@ -606,14 +613,17 @@ class HFUTClashBridgeApp:
         sub_url = self._current_links()["sub_url"]
         self.root.clipboard_clear()
         self.root.clipboard_append(sub_url)
-        self.log(f"已复制 FlClash / Clash 订阅链接: {sub_url}")
+        self.log(f"已复制本机 FlClash 订阅链接: {sub_url}")
+
+    def copy_lan_sub_url(self) -> None:
+        lan_url = self._current_links()["lan_sub_url"]
+        self.root.clipboard_clear()
+        self.root.clipboard_append(lan_url)
+        self.log(f"已复制局域网分享/扫码订阅链接: {lan_url}")
 
     def copy_override_js(self) -> None:
-        allow_lan = bool(self.var_lan.get())
-        host = get_lan_ip() if allow_lan else "127.0.0.1"
-        tok = self._ensure_lan_token() if allow_lan else ""
         js_txt = build_flclash_override_js(
-            host, self._current_port(), include_academic=bool(self.var_academic.get()), auth_token=tok
+            "127.0.0.1", self._current_port(), include_academic=bool(self.var_academic.get()), auth_token=""
         )
         self.root.clipboard_clear()
         self.root.clipboard_append(js_txt)

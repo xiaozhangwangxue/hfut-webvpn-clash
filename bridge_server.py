@@ -390,7 +390,14 @@ class BridgeServer:
 
     def _current_links(self, host: str = "127.0.0.1", include_academic: Optional[bool] = None) -> dict[str, str]:
         acad = self.include_academic if include_academic is None else include_academic
-        return build_import_links(host=host, port=self.port, include_academic=acad, token=self.auth_token)
+        lan_ip = (self.lan_ip_cb() if self.lan_ip_cb else "") if self.allow_lan else ""
+        return build_import_links(
+            host=host,
+            port=self.port,
+            include_academic=acad,
+            token=self.auth_token,
+            lan_host=lan_ip,
+        )
 
     async def _try_refresh_cookie(self, stale_cookie: str = "") -> Optional[str]:
         if not self.refresh_cookie_cb:
@@ -993,7 +1000,8 @@ class BridgeServer:
             import io
             import qrcode
 
-            text = (qs.get("text") or [self._current_links(host=eff_host, include_academic=acad)["sub_url"]])[0]
+            links_now = self._current_links(host=eff_host, include_academic=acad)
+            text = (qs.get("text") or [links_now.get("lan_sub_url") or links_now["sub_url"]])[0]
             qr = qrcode.QRCode(border=2, box_size=8)
             qr.add_data(text)
             qr.make(fit=True)
@@ -1016,7 +1024,8 @@ class BridgeServer:
                 return
 
         if path == "/sub/clash.yaml":
-            yaml_txt = build_clash_yaml(eff_host, self.port, include_academic=acad, auth_token=self.auth_token)
+            yaml_tok = self.auth_token if (self.auth_token and not _is_loopback_ip(eff_host) and eff_host != "localhost") else ""
+            yaml_txt = build_clash_yaml(eff_host, self.port, include_academic=acad, auth_token=yaml_tok)
             await self._send_simple_http(
                 stream,
                 200,
@@ -1032,12 +1041,14 @@ class BridgeServer:
             return
 
         if path == "/sub/provider.yaml":
-            yaml_txt = build_provider_yaml(eff_host, self.port, auth_token=self.auth_token)
+            yaml_tok = self.auth_token if (self.auth_token and not _is_loopback_ip(eff_host) and eff_host != "localhost") else ""
+            yaml_txt = build_provider_yaml(eff_host, self.port, auth_token=yaml_tok)
             await self._send_simple_http(stream, 200, "OK", yaml_txt.encode("utf-8"), "text/yaml; charset=utf-8")
             return
 
         if path == "/sub/flclash-override.js":
-            js_txt = build_flclash_override_js(eff_host, self.port, include_academic=acad, auth_token=self.auth_token)
+            js_tok = self.auth_token if (self.auth_token and not _is_loopback_ip(eff_host) and eff_host != "localhost") else ""
+            js_txt = build_flclash_override_js(eff_host, self.port, include_academic=acad, auth_token=js_tok)
             await self._send_simple_http(
                 stream, 200, "OK", js_txt.encode("utf-8"), "application/javascript; charset=utf-8"
             )
@@ -1053,6 +1064,7 @@ class BridgeServer:
         if path == "/api/status":
             extra = self.get_status_cb() if self.get_status_cb else {}
             links = self._current_links(host=eff_host, include_academic=acad)
+            js_tok = self.auth_token if (self.auth_token and not _is_loopback_ip(eff_host) and eff_host != "localhost") else ""
             ca_trusted = await asyncio.to_thread(self.cert_manager.is_ca_trusted)
             payload = {
                 "ok": True,
@@ -1064,7 +1076,7 @@ class BridgeServer:
                 "allow_lan": self.allow_lan,
                 "include_academic": acad,
                 "links": links,
-                "override_js": build_flclash_override_js(eff_host, self.port, include_academic=acad, auth_token=self.auth_token),
+                "override_js": build_flclash_override_js(eff_host, self.port, include_academic=acad, auth_token=js_tok),
                 "stats": {
                     "total_requests": self.total_requests,
                     "ok_requests": self.ok_requests,

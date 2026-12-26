@@ -27,7 +27,7 @@
 * **一键生成多种可导入链接**：
   * **FlClash 一键唤起深链**（`flclash://install-config?url=...`）与 **Clash / Mihomo 订阅链接**（`http://127.0.0.1:8790/sub/clash.yaml`）
   * **与现有机场共存**：内置 **FlClash 全局覆写 Script** 与 **Proxy Provider 链接**，保留原有科学上网节点同时自动让校内域名/IP 走校园通道
-  * **扫码给手机/其他设备用**：开启「允许局域网设备导入」后自动生成局域网订阅二维码与带随机 Token 的分享链接
+  * **扫码给手机/其他设备用**：默认开启「允许局域网设备导入 (`0.0.0.0`)」，自动生成包含本机局域网 IP 与随机 Token 的二维码与分享链接
 * **单端口全协议透明穿透**：同时监听 **HTTP Proxy**、**HTTP CONNECT（自动识别 TUN 模式下 80 端口明文 HTTP 与 443 端口 TLS）**、**SOCKS5** 与 **WebSocket**，自动将请求加密转换为 `webvpn.hfut.edu.cn` 路径，并反向剥离 WebVPN `Location`、`Set-Cookie` 与页面内嵌脚本。
 * **原生直连校内 HTTPS 站点**：内置本地 Root CA（`HFUT WebVPN Clash Root CA`），在客户端一键授权信任即可让 Chrome / Safari / `curl` 无警告打开 `https://one.hfut.edu.cn`、`https://ehall.hfut.edu.cn` 等 HTTPS 校园服务（`http://` 校内站点无需安装证书即可直接使用）。
 
@@ -57,7 +57,7 @@
   * 开启 FlClash 的 **系统代理** 或 **TUN 虚拟网卡模式**，即可直接访问 `http://jxglstu.hfut.edu.cn`、`https://one.hfut.edu.cn`、`http://172.31.243.207`、知网、IEEE 等。
 * **方式 B：与现有机场共存（推荐给日常挂梯子的同学）**
   * 点击桌面端 **「复制共存覆写脚本」**（或控制台切换到「与现有机场共存」）。
-  * 在 FlClash 的 **覆写 / Script** 中粘贴启用，即可保留原有全部机场节点，仅将 `*.hfut.edu.cn`、`172.31.0.0/16`、`210.45.240.0/20`、`121.251.16.0/20` 与学术文献库分流到本地 WebVPN 网关。
+  * 在 FlClash 的 **覆写 / Script** 中粘贴启用，即可保留原有全部机场节点，仅将 `*.hfut.edu.cn`、`172.31.0.0/16`、`210.45.240.0/20`、`121.251.16.0/20`、`222.195.0.0/18` 与学术文献库分流到本地 WebVPN 网关。
 
 ---
 

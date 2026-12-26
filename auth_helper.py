@@ -65,6 +65,70 @@ def get_data_dir() -> Path:
     return data_dir
 
 
+def get_lan_ip() -> str:
+    """获取本机真实局域网 IP（自动跳过 Clash TUN 虚拟网卡 198.18.x.x / 127.x / 169.254.x）。"""
+    import ipaddress
+    import socket
+
+    def _is_usable_lan(ip_str: str) -> bool:
+        try:
+            ip_obj = ipaddress.ip_address(ip_str)
+            if ip_obj.version != 4 or ip_obj.is_loopback or ip_obj.is_link_local:
+                return False
+            # 跳过 Clash / Mihomo TUN FakeIP 段 (198.18.0.0/15)
+            if ip_obj in ipaddress.ip_network("198.18.0.0/15"):
+                return False
+            return True
+        except ValueError:
+            return False
+
+    if sys.platform == "darwin":
+        for iface in ("en0", "en1", "en2", "en3", "en4", "en5", "en6"):
+            try:
+                ip = subprocess.check_output(
+                    ["ipconfig", "getifaddr", iface],
+                    text=True,
+                    timeout=1.5,
+                    stderr=subprocess.DEVNULL,
+                ).strip()
+                if _is_usable_lan(ip):
+                    return ip
+            except Exception:
+                pass
+        try:
+            out = subprocess.check_output(["ifconfig"], text=True, timeout=2, stderr=subprocess.DEVNULL)
+            cur_iface = ""
+            for line in out.splitlines():
+                if line and not line.startswith(("\t", " ")) and ":" in line:
+                    cur_iface = line.split(":", 1)[0]
+                elif "\tinet " in line and not cur_iface.startswith(("lo", "utun", "awdl", "llw", "bridge")):
+                    ip = line.strip().split()[1]
+                    if _is_usable_lan(ip):
+                        return ip
+        except Exception:
+            pass
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if _is_usable_lan(ip):
+                return ip
+    except Exception:
+        pass
+
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("223.5.5.5", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        if _is_usable_lan(ip):
+            return ip
+    except Exception:
+        pass
+
+    return "127.0.0.1"
+
+
 def resolve_real_ip(host: str, fallback: str = "") -> str:
     """优先走真实 DNS，若命中 Clash FakeIP (198.18.0.0/15) 则回退阿里 DoH 解析真实公网 IP。"""
     import ipaddress

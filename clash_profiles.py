@@ -39,6 +39,7 @@ CAMPUS_CIDRS = (
     "172.31.0.0/16",
     "210.45.240.0/20",
     "121.251.16.0/20",
+    "222.195.0.0/18",
 )
 
 _CAMPUS_NETS = tuple(ipaddress.ip_network(c) for c in CAMPUS_CIDRS)
@@ -199,7 +200,7 @@ def build_flclash_override_js(
     acad_block = f",\n{acad_rules}" if acad_rules else ""
 
     return f"""// FlClash / Clash Verge Rev 全局覆写脚本（与现有机场共存，不覆盖原有梯子）
-function main(config) {{
+const main = (config) => {{
   const proxyName = "🏫 HFUT 校园内网网关";
   const campusGroupName = "🏫 校园内网";
 
@@ -233,7 +234,8 @@ function main(config) {{
     "DOMAIN-SUFFIX,hfut.edu.cn," + campusGroupName,
     "IP-CIDR,172.31.0.0/16," + campusGroupName + ",no-resolve",
     "IP-CIDR,210.45.240.0/20," + campusGroupName + ",no-resolve",
-    "IP-CIDR,121.251.16.0/20," + campusGroupName + ",no-resolve"{acad_block}
+    "IP-CIDR,121.251.16.0/20," + campusGroupName + ",no-resolve",
+    "IP-CIDR,222.195.0.0/18," + campusGroupName + ",no-resolve"{acad_block}
   ];
 
   config.rules = Array.isArray(config.rules) ? config.rules : [];
@@ -257,6 +259,7 @@ def build_pac_js(proxy_host: str, proxy_port: int, include_academic: bool = True
   if (isInNet(host, "172.31.0.0", "255.255.0.0") ||
       isInNet(host, "210.45.240.0", "255.255.240.0") ||
       isInNet(host, "121.251.16.0", "255.255.240.0") ||
+      isInNet(host, "222.195.0.0", "255.255.192.0") ||
       {dom_expr}) {{
     return "PROXY {proxy_host}:{proxy_port}; DIRECT";
   }}
@@ -270,28 +273,40 @@ def build_import_links(
     port: int,
     include_academic: bool = True,
     token: str = "",
+    lan_host: str = "",
 ) -> dict[str, str]:
-    """生成直接导入 FlClash / Clash / Surge / Shadowrocket 等客户端的全部链接。"""
-    base = f"http://{host}:{port}"
-    qs_parts = []
+    """生成直接导入 FlClash / Clash / Surge / Shadowrocket 等客户端的全部链接（含局域网扫码链接）。"""
+    local_base = f"http://{host}:{port}"
+    local_qs_parts = []
     if not include_academic:
-        qs_parts.append("academic=0")
-    if token:
-        qs_parts.append(f"token={quote(token, safe='')}")
-    qs = ("?" + "&".join(qs_parts)) if qs_parts else ""
+        local_qs_parts.append("academic=0")
+    if token and host not in ("127.0.0.1", "localhost", "::1"):
+        local_qs_parts.append(f"token={quote(token, safe='')}")
+    local_qs = ("?" + "&".join(local_qs_parts)) if local_qs_parts else ""
+    tok_qs = f"?token={quote(token, safe='')}" if (token and host not in ("127.0.0.1", "localhost", "::1")) else ""
 
-    tok_qs = f"?token={quote(token, safe='')}" if token else ""
-    sub_url = f"{base}/sub/clash.yaml{qs}"
-    provider_url = f"{base}/sub/provider.yaml{tok_qs}"
-    override_js_url = f"{base}/sub/flclash-override.js{qs}"
-    pac_url = f"{base}/proxy.pac{'' if include_academic else '?academic=0'}"
-    ca_url = f"{base}/ca.crt"
+    sub_url = f"{local_base}/sub/clash.yaml{local_qs}"
+    provider_url = f"{local_base}/sub/provider.yaml{tok_qs}"
+    override_js_url = f"{local_base}/sub/flclash-override.js{local_qs}"
+    pac_url = f"{local_base}/proxy.pac{'' if include_academic else '?academic=0'}"
+    ca_url = f"{local_base}/ca.crt"
+
+    eff_lan_host = lan_host or host
+    lan_qs_parts = []
+    if not include_academic:
+        lan_qs_parts.append("academic=0")
+    if token:
+        lan_qs_parts.append(f"token={quote(token, safe='')}")
+    lan_qs = ("?" + "&".join(lan_qs_parts)) if lan_qs_parts else ""
+    lan_base = f"http://{eff_lan_host}:{port}"
+    lan_sub_url = f"{lan_base}/sub/clash.yaml{lan_qs}"
 
     profile_name = quote("HFUT校园内网", safe="")
     encoded_sub = quote(sub_url, safe="")
+    encoded_lan_sub = quote(lan_sub_url, safe="")
 
     return {
-        "base_url": base,
+        "base_url": local_base,
         "sub_url": sub_url,
         "flclash_deeplink": f"flclash://install-config?url={encoded_sub}&name={profile_name}",
         "clash_deeplink": f"clash://install-config?url={encoded_sub}&name={profile_name}",
@@ -302,4 +317,10 @@ def build_import_links(
         "ca_url": ca_url,
         "http_proxy": f"http://{host}:{port}",
         "socks5_proxy": f"socks5://{host}:{port}",
+        "lan_ip": eff_lan_host,
+        "lan_sub_url": lan_sub_url,
+        "lan_flclash_deeplink": f"flclash://install-config?url={encoded_lan_sub}&name={profile_name}",
+        "lan_clash_deeplink": f"clash://install-config?url={encoded_lan_sub}&name={profile_name}",
+        "lan_http_proxy": f"http://{eff_lan_host}:{port}",
+        "lan_socks5_proxy": f"socks5://{eff_lan_host}:{port}",
     }

@@ -27,6 +27,7 @@ from pathlib import Path
 from auth_helper import (
     fetch_webvpn_cookie,
     get_data_dir,
+    get_lan_ip,
     protect_secret,
     resolve_webvpn_ip,
     unprotect_secret,
@@ -36,17 +37,6 @@ from cert_manager import CertManager
 from clash_profiles import build_import_links
 
 DEFAULT_PORT = 8790
-
-
-def get_lan_ip() -> str:
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("223.5.5.5", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
-        return "127.0.0.1"
 
 
 class CliStore:
@@ -66,7 +56,7 @@ class CliStore:
             "username": "",
             "password_enc": "",
             "port": DEFAULT_PORT,
-            "allow_lan": False,
+            "allow_lan": True,
             "include_academic": True,
             "auto_refresh": True,
             "auth_token": "",
@@ -136,10 +126,16 @@ def cmd_refresh(args: argparse.Namespace, store: CliStore) -> int:
 def cmd_links(args: argparse.Namespace, store: CliStore) -> int:
     cfg = store.load_config()
     port = int(args.port or cfg.get("port", DEFAULT_PORT))
-    host = get_lan_ip() if (args.lan or cfg.get("allow_lan")) else "127.0.0.1"
+    use_lan = args.lan or cfg.get("allow_lan", True)
     include_academic = not args.no_academic and bool(cfg.get("include_academic", True))
-    token = cfg.get("auth_token", "") if (args.lan or cfg.get("allow_lan")) else ""
-    links = build_import_links(host=host, port=port, include_academic=include_academic, token=token)
+    token = cfg.get("auth_token", "") if use_lan else ""
+    links = build_import_links(
+        host="127.0.0.1",
+        port=port,
+        include_academic=include_academic,
+        token=token,
+        lan_host=get_lan_ip() if use_lan else "",
+    )
     print(json.dumps(links, ensure_ascii=False, indent=2))
     return 0
 
@@ -160,10 +156,10 @@ def cmd_trust_ca(store: CliStore) -> int:
 
 async def _serve_async(args: argparse.Namespace, store: CliStore) -> None:
     cfg = store.load_config()
-    host = args.host or ("0.0.0.0" if cfg.get("allow_lan") else "127.0.0.1")
+    host = args.host or ("0.0.0.0" if cfg.get("allow_lan", True) else "127.0.0.1")
     port = int(args.port or cfg.get("port", DEFAULT_PORT))
     include_academic = not args.no_academic and bool(cfg.get("include_academic", True))
-    allow_lan = host == "0.0.0.0" or bool(cfg.get("allow_lan"))
+    allow_lan = host == "0.0.0.0" or bool(cfg.get("allow_lan", True))
     auth_token = cfg.get("auth_token", "")
     if allow_lan and not auth_token:
         auth_token = secrets.token_urlsafe(12)

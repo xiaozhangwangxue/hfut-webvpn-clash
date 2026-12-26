@@ -337,8 +337,10 @@
           </div>
         </div>
         <div class="qr-panel">
-          <img id="qr-img" alt="FlClash 订阅二维码" />
-          <div class="qr-caption">手机 Clash Meta /<br />Shadowrocket 扫码导入</div>
+          <img id="qr-img" alt="FlClash 局域网订阅二维码" />
+          <div class="qr-caption">手机扫码导入（局域网 IP）<br /><code id="qr-ip-label" style="color:var(--accent);"></code></div>
+          <button class="btn btn-ghost" style="padding:5px 10px;font-size:11.5px;width:100%;" onclick="copyTextById('lan-sub-hidden', '局域网扫码订阅链接')">📋 复制扫码链接</button>
+          <span id="lan-sub-hidden" style="display:none;"></span>
         </div>
       </div>
     </div>
@@ -361,12 +363,21 @@
         </div>
 
         <div class="tab-panel active" id="panel-flclash">
-          <p class="muted">适合随时切换「HFUT校园内网」配置：点击上方 <strong>「一键导入 FlClash」</strong>，或在 FlClash 左侧 <strong>配置 → 添加 → URL</strong> 粘贴上面的订阅链接并开启 <strong>系统代理</strong> 或 <strong>TUN 虚拟网卡</strong>。</p>
+          <p class="muted">
+            <strong>导入后请确认这两步才会真正走校园网：</strong><br />
+            1）在 FlClash 左侧 <strong>「配置」</strong> 中<strong>点击切换选中 <code>hfut-campus-clash.yaml</code></strong>（若不想切走你原有的科学上网机场，请切到右侧 <strong>「与现有机场共存」</strong> 标签使用覆写脚本）；<br />
+            2）开启 FlClash 的 <strong>TUN 虚拟网卡</strong>（访问 <code>172.31.*</code> 内网 IP 必须开 TUN，因为 macOS 系统代理默认绕过 <code>172.31.*</code>；<code>*.hfut.edu.cn</code> 与 <code>222.195.*</code> 两种模式均支持）。
+          </p>
           <div class="link-grid">
             <div class="link-item">
-              <div class="link-item-title">Clash / FlClash 订阅链接</div>
+              <div class="link-item-title">本机 Clash / FlClash 订阅链接</div>
               <div class="link-item-val" id="l-sub"></div>
-              <div><button class="btn btn-ghost" onclick="copyTextById('l-sub', '订阅链接')">复制</button></div>
+              <div><button class="btn btn-ghost" onclick="copyTextById('l-sub', '本机订阅链接')">复制</button></div>
+            </div>
+            <div class="link-item">
+              <div class="link-item-title">局域网扫码 / 其他设备分享链接（含内网 IP）</div>
+              <div class="link-item-val" id="l-lan-sub"></div>
+              <div><button class="btn btn-ghost" onclick="copyTextById('l-lan-sub', '局域网订阅链接')">复制</button></div>
             </div>
             <div class="link-item">
               <div class="link-item-title">FlClash / Clash 深链唤起</div>
@@ -472,6 +483,9 @@
       document.getElementById("sub-url-text").textContent = links.sub_url;
       document.getElementById("flclash-btn").href = links.flclash_deeplink;
       document.getElementById("l-sub").textContent = links.sub_url;
+      document.getElementById("l-lan-sub").textContent = links.lan_sub_url || links.sub_url;
+      document.getElementById("lan-sub-hidden").textContent = links.lan_sub_url || links.sub_url;
+      document.getElementById("qr-ip-label").textContent = (links.lan_ip || "127.0.0.1") + ":" + (new URL(links.sub_url).port || "8790");
       document.getElementById("l-deep").textContent = links.flclash_deeplink;
       document.getElementById("a-flclash").href = links.flclash_deeplink;
       document.getElementById("a-clash").href = links.clash_deeplink;
@@ -479,10 +493,11 @@
       document.getElementById("a-ca").href = links.ca_url;
       document.getElementById("l-pac").textContent = links.pac_url;
       document.getElementById("l-prov").textContent = links.provider_url;
-      document.getElementById("l-http").textContent = links.http_proxy;
-      document.getElementById("l-socks").textContent = links.socks5_proxy;
+      document.getElementById("l-http").textContent = links.lan_http_proxy || links.http_proxy;
+      document.getElementById("l-socks").textContent = links.lan_socks5_proxy || links.socks5_proxy;
       document.getElementById("l-js").textContent = links.override_js_url;
-      document.getElementById("qr-img").src = "/api/qr?text=" + encodeURIComponent(links.sub_url);
+      const qrTarget = links.lan_sub_url || links.sub_url;
+      document.getElementById("qr-img").src = "/api/qr?text=" + encodeURIComponent(qrTarget);
     }
 
     function showToast(msg) {

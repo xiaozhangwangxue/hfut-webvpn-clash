@@ -94,18 +94,24 @@ class TestCampusBridge(unittest.TestCase):
         self.assertIn("DOMAIN-SUFFIX,webvpn.hfut.edu.cn,DIRECT", yaml_txt)
         self.assertIn("DOMAIN-SUFFIX,hfut.edu.cn,🏫 校园内网", yaml_txt)
         self.assertIn("IP-CIDR,172.31.0.0/16,🏫 校园内网,no-resolve", yaml_txt)
+        self.assertIn("IP-CIDR,222.195.0.0/18,🏫 校园内网,no-resolve", yaml_txt)
         self.assertIn("DOMAIN-SUFFIX,cnki.net,📚 校内文献库", yaml_txt)
 
         js_txt = clash_profiles.build_flclash_override_js("127.0.0.1", 8790)
-        self.assertIn("function main(config)", js_txt)
+        self.assertIn("const main = (config) =>", js_txt)
         self.assertIn("DOMAIN-SUFFIX,webvpn.hfut.edu.cn,DIRECT", js_txt)
+        self.assertIn("IP-CIDR,222.195.0.0/18", js_txt)
 
-        links = clash_profiles.build_import_links("127.0.0.1", 8790)
+        links = clash_profiles.build_import_links("127.0.0.1", 8790, lan_host="192.168.1.104", token="tok123")
         self.assertTrue(links["flclash_deeplink"].startswith("flclash://install-config?url="))
         self.assertIn(quote(links["sub_url"], safe=""), links["flclash_deeplink"])
+        self.assertTrue(links["lan_sub_url"].startswith("http://192.168.1.104:8790/sub/clash.yaml"))
+        self.assertIn("token=tok123", links["lan_sub_url"])
 
         self.assertTrue(clash_profiles.is_campus_host("one.hfut.edu.cn"))
         self.assertTrue(clash_profiles.is_campus_host("172.31.243.207"))
+        self.assertTrue(clash_profiles.is_campus_host("222.195.7.248"))
+        self.assertFalse(clash_profiles.is_campus_host("222.195.80.1"))
         self.assertTrue(clash_profiles.is_campus_host("cnki.net", include_academic=True))
         self.assertFalse(clash_profiles.is_campus_host("cnki.net", include_academic=False))
         self.assertFalse(clash_profiles.is_campus_host("www.gstatic.com"))
@@ -129,6 +135,10 @@ class TestCampusBridge(unittest.TestCase):
         sess, charset = auth_helper._get_ocr()
         self.assertIsNotNone(sess)
         self.assertGreater(len(charset), 8000)
+
+        lan_ip = auth_helper.get_lan_ip()
+        self.assertFalse(lan_ip.startswith("198.18."))
+        self.assertFalse(lan_ip.startswith("169.254."))
 
     def test_end_to_end_http_connect_tls_and_socks5_bridge(self):
         """端到端真实验证：HTTP代理、CONNECT隧道(TLS MITM & TUN明文)、SOCKS5、Location还原与订阅接口。"""
