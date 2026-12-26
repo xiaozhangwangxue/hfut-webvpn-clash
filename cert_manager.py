@@ -191,14 +191,12 @@ class CertManager:
             except Exception:
                 pass
 
-            with tempfile.NamedTemporaryFile("wb", suffix=".pem", delete=True) as cf, tempfile.NamedTemporaryFile(
-                "wb", suffix=".pem", delete=True
-            ) as kf:
-                cf.write(leaf_pem)
-                cf.flush()
-                kf.write(key_pem)
-                kf.flush()
-                ctx.load_cert_chain(certfile=cf.name, keyfile=kf.name)
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                cert_file = Path(tmp_dir) / "chain.pem"
+                key_file = Path(tmp_dir) / "leaf.pem"
+                cert_file.write_bytes(leaf_pem)
+                key_file.write_bytes(key_pem)
+                ctx.load_cert_chain(certfile=str(cert_file), keyfile=str(key_file))
 
             self._ctx_cache[norm_host] = ctx
             while len(self._ctx_cache) > self.max_cache:
