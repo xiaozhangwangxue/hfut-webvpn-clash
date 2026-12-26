@@ -1,0 +1,9 @@
+aiohttp>=3.10.0
+certifi>=2024.8.30
+cryptography>=43.0.0
+numpy>=1.26.0
+onnxruntime>=1.18.0
+Pillow>=10.4.0
+qrcode>=8.0
+pystray>=0.19.5; sys_platform == "win32"
+pyinstaller>=6.10.0

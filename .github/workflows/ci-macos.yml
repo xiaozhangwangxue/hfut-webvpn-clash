@@ -1,0 +1,63 @@
+name: Tests & macOS Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install runtime dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run unit and bridge E2E tests
+        run: |
+          python -m unittest discover -s tests -v
+
+  build-macos:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Build macOS app & DMG
+        run: |
+          pyinstaller --noconfirm build_macos.spec
+          codesign --force --deep --sign - dist/HFUT-WebVPN-Clash.app
+          ./dist/HFUT-WebVPN-Clash.app/Contents/MacOS/HFUT-WebVPN-Clash --smoke-test
+          test -f smoke_ok.txt && rm -f smoke_ok.txt
+          mkdir -p dmg_stage release_assets
+          cp -R dist/HFUT-WebVPN-Clash.app dmg_stage/
+          ln -s /Applications dmg_stage/Applications
+          hdiutil create -volname "HFUT WebVPN Clash" -srcfolder dmg_stage -ov -format UDZO -imagekey zlib-level=9 release_assets/HFUT-WebVPN-Clash-macOS-arm64.dmg
+          (cd release_assets && shasum -a 256 HFUT-WebVPN-Clash-macOS-arm64.dmg > SHA256SUMS.txt)
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: release_assets/*
+      - name: Publish Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release_assets/*
+          generate_release_notes: true

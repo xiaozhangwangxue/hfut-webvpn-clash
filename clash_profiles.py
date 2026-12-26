@@ -1,0 +1,285 @@
+"""
+FlClash / Clash Meta (Mihomo) / Surge / PAC 订阅配置与一键导入链接生成器：
+- 生成完整 Clash/FlClash YAML（含防回环 DIRECT 规则、HFUT 全校园网段/域名、可选校内学术文献库规则）
+- 生成 FlClash 全局覆写 JS（可与现有机场科学上网节点共存，不覆盖原有节点）
+- 生成 Proxy Provider YAML 与标准 PAC 脚本
+"""
+
+from typing import Optional
+from urllib.parse import quote
+
+ACADEMIC_DOMAINS = (
+    "cnki.net",
+    "wanfangdata.com.cn",
+    "cqvip.com",
+    "duxiu.com",
+    "sslibrary.com",
+    "sciencedirect.com",
+    "ieeexplore.ieee.org",
+    "springer.com",
+    "link.springer.com",
+    "webofscience.com",
+    "clarivate.com",
+    "wiley.com",
+    "onlinelibrary.wiley.com",
+    "pubs.acs.org",
+    "pubs.rsc.org",
+    "dl.acm.org",
+    "nature.com",
+    "science.org",
+    "apabi.cn",
+    "book.sciencereading.cn",
+    "wqxuetang.com",
+    "r.qiyandata.com",
+    "ceidata.cei.cn",
+)
+
+CAMPUS_CIDRS = (
+    "172.31.0.0/16",
+    "210.45.240.0/20",
+    "121.251.16.0/20",
+)
+
+DIRECT_ANTI_LOOP_RULES = (
+    "DOMAIN-SUFFIX,webvpn.hfut.edu.cn,DIRECT",
+    "DOMAIN-SUFFIX,cas.hfut.edu.cn,DIRECT",
+    "DOMAIN-SUFFIX,alidns.com,DIRECT",
+    "IP-CIDR,120.209.180.217/32,DIRECT,no-resolve",
+    "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+)
+
+
+def _proxy_auth_yaml(username: str = "", password: str = "") -> str:
+    if username or password:
+        return f'\n    username: "{username}"\n    password: "{password}"'
+    return ""
+
+
+def build_clash_yaml(
+    proxy_host: str,
+    proxy_port: int,
+    include_academic: bool = True,
+    auth_token: str = "",
+) -> str:
+    """生成可直接被 FlClash / Clash Meta (Mihomo) / Clash Verge 导入的完整 YAML 配置。"""
+    auth_lines = _proxy_auth_yaml("hfut", auth_token) if auth_token else ""
+
+    lines = [
+        "# HFUT WebVPN Clash · 合工大校园内网直连订阅配置",
+        "# 由本机 HFUT-WebVPN-Clash 自动生成并动态维护 WebVPN 登录态",
+        "",
+        "mode: rule",
+        "allow-lan: false",
+        "ipv6: false",
+        "log-level: info",
+        "",
+        "dns:",
+        "  enable: true",
+        "  enhanced-mode: fake-ip",
+        "  fake-ip-range: 198.18.0.1/16",
+        "  fake-ip-filter:",
+        '    - "*.lan"',
+        '    - "*.local"',
+        '    - "webvpn.hfut.edu.cn"',
+        '    - "cas.hfut.edu.cn"',
+        "  nameserver:",
+        "    - 223.5.5.5",
+        "    - 119.29.29.29",
+        "",
+        "proxies:",
+        '  - name: "🏫 HFUT WebVPN 网关 (推荐)"',
+        "    type: http",
+        f"    server: {proxy_host}",
+        f"    port: {proxy_port}" + auth_lines,
+        "    skip-cert-verify: true",
+        '  - name: "🏫 HFUT WebVPN SOCKS5"',
+        "    type: socks5",
+        f"    server: {proxy_host}",
+        f"    port: {proxy_port}" + auth_lines,
+        "    skip-cert-verify: true",
+        "",
+        "proxy-groups:",
+        '  - name: "🏫 校园内网"',
+        "    type: select",
+        "    proxies:",
+        '      - "🏫 HFUT WebVPN 网关 (推荐)"',
+        '      - "🏫 HFUT WebVPN SOCKS5"',
+        "      - DIRECT",
+    ]
+
+    if include_academic:
+        lines.extend(
+            [
+                '  - name: "📚 校内文献库"',
+                "    type: select",
+                "    proxies:",
+                '      - "🏫 HFUT WebVPN 网关 (推荐)"',
+                "      - DIRECT",
+            ]
+        )
+
+    lines.append("")
+    lines.append("rules:")
+    for rule in DIRECT_ANTI_LOOP_RULES:
+        lines.append(f"  - {rule}")
+
+    lines.append("  # --- 合工大校内域名与内网 IP 段 ---")
+    lines.append("  - DOMAIN-SUFFIX,hfut.edu.cn,🏫 校园内网")
+    for cidr in CAMPUS_CIDRS:
+        lines.append(f"  - IP-CIDR,{cidr},🏫 校园内网,no-resolve")
+
+    if include_academic:
+        lines.append("  # --- 校图书馆购买的国内外学术文献数据库 ---")
+        for dom in ACADEMIC_DOMAINS:
+            lines.append(f"  - DOMAIN-SUFFIX,{dom},📚 校内文献库")
+
+    lines.append("  - MATCH,DIRECT")
+    return "\n".join(lines) + "\n"
+
+
+def build_provider_yaml(proxy_host: str, proxy_port: int, auth_token: str = "") -> str:
+    """生成可供现有机场订阅引用的 Clash Proxy Provider YAML。"""
+    auth_lines = _proxy_auth_yaml("hfut", auth_token) if auth_token else ""
+    return (
+        "proxies:\n"
+        '  - name: "🏫 HFUT WebVPN 网关"\n'
+        "    type: http\n"
+        f"    server: {proxy_host}\n"
+        f"    port: {proxy_port}{auth_lines}\n"
+        "    skip-cert-verify: true\n"
+        '  - name: "🏫 HFUT WebVPN SOCKS5"\n'
+        "    type: socks5\n"
+        f"    server: {proxy_host}\n"
+        f"    port: {proxy_port}{auth_lines}\n"
+        "    skip-cert-verify: true\n"
+    )
+
+
+def build_flclash_override_js(
+    proxy_host: str,
+    proxy_port: int,
+    include_academic: bool = True,
+    auth_token: str = "",
+) -> str:
+    """生成 FlClash / Clash Verge 全局覆写脚本：保留现有机场节点同时叠加上线校园内网路由。"""
+    auth_fields = f'username: "hfut", password: "{auth_token}", ' if auth_token else ""
+    acad_rules = ",\n".join(f'    "DOMAIN-SUFFIX,{d},📚 校内文献库"' for d in ACADEMIC_DOMAINS) if include_academic else ""
+    acad_group = (
+        """
+  if (!groupNames.includes("📚 校内文献库")) {
+    config["proxy-groups"].unshift({
+      name: "📚 校内文献库",
+      type: "select",
+      proxies: [proxyName, "DIRECT"],
+    });
+  }"""
+        if include_academic
+        else ""
+    )
+    acad_block = f",\n{acad_rules}" if acad_rules else ""
+
+    return f"""// FlClash / Clash Verge Rev 全局覆写脚本（与现有机场共存，不覆盖原有梯子）
+function main(config) {{
+  const proxyName = "🏫 HFUT 校园内网网关";
+  const campusGroupName = "🏫 校园内网";
+
+  config.proxies = Array.isArray(config.proxies) ? config.proxies : [];
+  config.proxies = config.proxies.filter((p) => p && p.name !== proxyName);
+  config.proxies.unshift({{
+    name: proxyName,
+    type: "http",
+    server: "{proxy_host}",
+    port: {proxy_port},
+    {auth_fields}"skip-cert-verify": true,
+  }});
+
+  config["proxy-groups"] = Array.isArray(config["proxy-groups"]) ? config["proxy-groups"] : [];
+  const groupNames = config["proxy-groups"].map((g) => g && g.name);
+{acad_group}
+  if (!groupNames.includes(campusGroupName)) {{
+    config["proxy-groups"].unshift({{
+      name: campusGroupName,
+      type: "select",
+      proxies: [proxyName, "DIRECT"],
+    }});
+  }}
+
+  const campusRules = [
+    "DOMAIN-SUFFIX,webvpn.hfut.edu.cn,DIRECT",
+    "DOMAIN-SUFFIX,cas.hfut.edu.cn,DIRECT",
+    "DOMAIN-SUFFIX,alidns.com,DIRECT",
+    "IP-CIDR,120.209.180.217/32,DIRECT,no-resolve",
+    "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+    "DOMAIN-SUFFIX,hfut.edu.cn," + campusGroupName,
+    "IP-CIDR,172.31.0.0/16," + campusGroupName + ",no-resolve",
+    "IP-CIDR,210.45.240.0/20," + campusGroupName + ",no-resolve",
+    "IP-CIDR,121.251.16.0/20," + campusGroupName + ",no-resolve"{acad_block}
+  ];
+
+  config.rules = Array.isArray(config.rules) ? config.rules : [];
+  config.rules = campusRules.concat(config.rules);
+  return config;
+}}
+"""
+
+
+def build_pac_js(proxy_host: str, proxy_port: int, include_academic: bool = True) -> str:
+    """生成系统 PAC 自动代理配置脚本，不安装 Clash 也可直接接管校园内网流量。"""
+    dom_checks = ['dnsDomainIs(host, ".hfut.edu.cn")', 'host === "hfut.edu.cn"']
+    if include_academic:
+        for d in ACADEMIC_DOMAINS:
+            dom_checks.append(f'dnsDomainIs(host, ".{d}") || host === "{d}"')
+    dom_expr = " || ".join(dom_checks)
+    return f"""function FindProxyForURL(url, host) {{
+  if (host === "webvpn.hfut.edu.cn" || host === "cas.hfut.edu.cn" || host === "127.0.0.1" || host === "localhost") {{
+    return "DIRECT";
+  }}
+  if (isInNet(host, "172.31.0.0", "255.255.0.0") ||
+      isInNet(host, "210.45.240.0", "255.255.240.0") ||
+      isInNet(host, "121.251.16.0", "255.255.240.0") ||
+      {dom_expr}) {{
+    return "PROXY {proxy_host}:{proxy_port}; DIRECT";
+  }}
+  return "DIRECT";
+}}
+"""
+
+
+def build_import_links(
+    host: str,
+    port: int,
+    include_academic: bool = True,
+    token: str = "",
+) -> dict[str, str]:
+    """生成直接导入 FlClash / Clash / Surge / Shadowrocket 等客户端的全部链接。"""
+    base = f"http://{host}:{port}"
+    qs_parts = []
+    if not include_academic:
+        qs_parts.append("academic=0")
+    if token:
+        qs_parts.append(f"token={quote(token, safe='')}")
+    qs = ("?" + "&".join(qs_parts)) if qs_parts else ""
+
+    tok_qs = f"?token={quote(token, safe='')}" if token else ""
+    sub_url = f"{base}/sub/clash.yaml{qs}"
+    provider_url = f"{base}/sub/provider.yaml{tok_qs}"
+    override_js_url = f"{base}/sub/flclash-override.js{qs}"
+    pac_url = f"{base}/proxy.pac{'' if include_academic else '?academic=0'}"
+    ca_url = f"{base}/ca.crt"
+
+    profile_name = quote("HFUT校园内网", safe="")
+    encoded_sub = quote(sub_url, safe="")
+
+    return {
+        "base_url": base,
+        "sub_url": sub_url,
+        "flclash_deeplink": f"flclash://install-config?url={encoded_sub}&name={profile_name}",
+        "clash_deeplink": f"clash://install-config?url={encoded_sub}&name={profile_name}",
+        "clashmeta_deeplink": f"clashmeta://install-config?url={encoded_sub}&name={profile_name}",
+        "provider_url": provider_url,
+        "override_js_url": override_js_url,
+        "pac_url": pac_url,
+        "ca_url": ca_url,
+        "http_proxy": f"http://{host}:{port}",
+        "socks5_proxy": f"socks5://{host}:{port}",
+    }
