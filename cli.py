@@ -193,6 +193,8 @@ async def _serve_async(args: argparse.Namespace, store: CliStore) -> None:
         allow_lan=allow_lan,
         auth_token=auth_token if allow_lan else "",
         lan_ip_cb=get_lan_ip,
+        upstream_sub_url=cfg.get("upstream_sub_url", ""),
+        ai_target_url=cfg.get("ai_target_url", "http://172.31.243.207"),
     )
     await server.start(host=host, port=port)
 
@@ -215,7 +217,7 @@ async def _serve_async(args: argparse.Namespace, store: CliStore) -> None:
             now = datetime.datetime.now()
             today = now.date().isoformat()
             last_ts = float(c.get("last_refresh_ts") or 0)
-            if (now.hour == 3 and c.get("last_refresh_date") != today) or (last_ts > 0 and time.time() - last_ts >= 22 * 3600):
+            if (now.hour == 8 and c.get("last_refresh_date") != today) or (last_ts > 0 and time.time() - last_ts >= 22 * 3600):
                 try:
                     await refresh_cb()
                     print("[scheduler] 每日定时刷新 Cookie 成功。", flush=True)

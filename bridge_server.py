@@ -16,11 +16,25 @@ import time
 from collections import deque
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
-from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector
+from aiohttp import (
+    ClientConnectorError,
+    ClientError,
+    ClientOSError,
+    ClientSession,
+    ClientTimeout,
+    ServerDisconnectedError,
+    TCPConnector,
+)
 
-from auth_helper import DirectWebVPNResolver, resolve_real_ip
+from auth_helper import (
+    DirectWebVPNResolver,
+    make_physical_socket_factory,
+    open_physical_connection,
+    resolve_real_ip,
+    resolve_webvpn_ip,
+)
 from cert_manager import CertManager
 from clash_profiles import (
     build_clash_yaml,
@@ -29,6 +43,7 @@ from clash_profiles import (
     build_pac_js,
     build_provider_yaml,
     is_campus_host,
+    merge_clash_yaml_with_campus,
 )
 from wrdvpn_cipher import (
     WEBVPN_DEFAULT_IP,
@@ -37,6 +52,7 @@ from wrdvpn_cipher import (
     build_webvpn_url,
     is_webvpn_login_redirect,
     parse_target_authority,
+    rewrite_asset_body,
     rewrite_html_body,
     rewrite_set_cookie,
     unwrap_webvpn_url,
@@ -331,6 +347,9 @@ class BridgeServer:
         auth_token: str = "",
         get_status_cb: Optional[Callable[[], dict]] = None,
         lan_ip_cb: Optional[Callable[[], str]] = None,
+        upstream_sub_url: str = "",
+        ai_target_url: str = "http://172.31.243.207",
+        save_prefs_cb: Optional[Callable[[dict], None]] = None,
     ) -> None:
         self.get_cookie = get_cookie
         self.cert_manager = cert_manager
@@ -343,13 +362,18 @@ class BridgeServer:
         self.auth_token = auth_token
         self.get_status_cb = get_status_cb
         self.lan_ip_cb = lan_ip_cb
+        self.upstream_sub_url = (upstream_sub_url or "").strip()
+        self.ai_target_url = (ai_target_url or "http://172.31.243.207").strip()
+        self.save_prefs_cb = save_prefs_cb
 
         self.host = "127.0.0.1"
         self.port = 8790
         self._server: Optional[asyncio.AbstractServer] = None
         self._session: Optional[ClientSession] = None
+        self._resolver: Optional[DirectWebVPNResolver] = None
         self._refresh_lock = asyncio.Lock()
         self._last_refresh_fail_ts = 0.0
+        self._upstream_cache: tuple[str, float, str] = ("", 0.0, "")
 
         self.total_requests = 0
         self.ok_requests = 0
@@ -435,11 +459,18 @@ class BridgeServer:
                     return False
         return False
 
-    def _check_query_token(self, peer_ip: str, query_str: str) -> bool:
+    def _check_query_token(
+        self, peer_ip: str, query_str: str, headers: Optional[list[tuple[str, str]]] = None
+    ) -> bool:
         if not self.auth_token or _is_loopback_ip(peer_ip):
             return True
         qs = parse_qs(query_str)
         tok = (qs.get("token") or [""])[0]
+        if not tok and headers:
+            for k, v in headers:
+                if k.lower() == "x-bridge-token":
+                    tok = v.strip()
+                    break
         return bool(tok and secrets.compare_digest(tok, self.auth_token))
 
     async def _send_http_error(
@@ -491,7 +522,7 @@ class BridgeServer:
             remote_host = self.webvpn_ip
         else:
             remote_host = await asyncio.to_thread(resolve_real_ip, host, host)
-        rem_r, rem_w = await asyncio.wait_for(asyncio.open_connection(remote_host, port), timeout=10.0)
+        rem_r, rem_w = await open_physical_connection(remote_host, port, timeout=10.0)
         if initial_bytes:
             rem_w.write(initial_bytes)
             await rem_w.drain()
@@ -537,8 +568,11 @@ class BridgeServer:
         except Exception:
             pass
 
-        rem_r, rem_w = await asyncio.wait_for(
-            asyncio.open_connection(self.webvpn_ip or WEBVPN_HOST, 443, ssl=ssl_ctx, server_hostname=WEBVPN_HOST),
+        rem_r, rem_w = await open_physical_connection(
+            self.webvpn_ip or WEBVPN_HOST,
+            443,
+            ssl_ctx=ssl_ctx,
+            server_hostname=WEBVPN_HOST,
             timeout=10.0,
         )
         req_lines = [f"GET {vpn_path} HTTP/1.1", f"Host: {WEBVPN_HOST}", f"Origin: {WEBVPN_ORIGIN}"]
@@ -671,6 +705,16 @@ class BridgeServer:
                     allow_redirects=False,
                 ) as upstream:
                     loc = upstream.headers.get("Location") or ""
+                    if via_webvpn and 300 <= upstream.status < 400 and "/wengine-vpn/failed" in loc:
+                        msg = (
+                            f"目标校内地址（{display_url}）无法通过学校 WebVPN 访问："
+                            "学校 WebVPN 网关（webvpn.hfut.edu.cn）自身返回 /wengine-vpn/failed，"
+                            "说明该内网 IP/端口未对 WebVPN 开放或服务未响应（常见于仅限校园物理局域网或学校 SSL VPN 可达的内部主机）。"
+                        )
+                        self._log(f"[WebVPN不可达] {display_url} -> /wengine-vpn/failed")
+                        await self._send_http_error(stream, 502, "Bad Gateway", msg)
+                        self._record_traffic(method, display_url, 502, int((time.monotonic() - t0) * 1000), 0)
+                        return False
                     if via_webvpn and is_webvpn_login_redirect(upstream.status, loc):
                         if attempt == 0:
                             new_ck = await self._try_refresh_cookie(cookie)
@@ -700,13 +744,22 @@ class BridgeServer:
                             resp_hdrs.append(("Set-Cookie", rewritten_sc))
 
                     ctype = upstream.headers.get("Content-Type") or ""
-                    is_html = via_webvpn and "text/html" in ctype.lower()
+                    ctype_low = ctype.lower()
+                    is_rewritable = via_webvpn and (
+                        "text/html" in ctype_low
+                        or "javascript" in ctype_low
+                        or "ecmascript" in ctype_low
+                        or "text/css" in ctype_low
+                    )
                     orig_cl = upstream.headers.get("Content-Length")
 
-                    if is_html and method != "HEAD" and (orig_cl is None or (orig_cl.isdigit() and int(orig_cl) <= 4 * 1024 * 1024)):
+                    if is_rewritable and method != "HEAD" and (orig_cl is None or (orig_cl.isdigit() and int(orig_cl) <= 6 * 1024 * 1024)):
                         raw_body = await upstream.read()
-                        if len(raw_body) <= 4 * 1024 * 1024:
-                            raw_body = rewrite_html_body(raw_body, _extract_charset(ctype))
+                        if len(raw_body) <= 6 * 1024 * 1024:
+                            if "text/html" in ctype_low:
+                                raw_body = rewrite_html_body(raw_body, _extract_charset(ctype))
+                            else:
+                                raw_body = rewrite_asset_body(raw_body, ctype)
                         resp_hdrs.append(("Content-Length", str(len(raw_body))))
                         resp_hdrs.append(("Connection", "close" if client_close else "keep-alive"))
                         head_bytes = (
@@ -759,8 +812,16 @@ class BridgeServer:
                     self._record_traffic(method, display_url, upstream.status, ms, sent_bytes)
                     return not client_close
             except (ClientError, asyncio.TimeoutError) as e:
-                if attempt == 0:
-                    await asyncio.sleep(0.25)
+                if attempt == 0 and isinstance(e, (ServerDisconnectedError, ClientOSError)):
+                    await asyncio.sleep(0.15)
+                    continue
+                if attempt == 0 and isinstance(e, ClientConnectorError) and via_webvpn:
+                    new_ip = await asyncio.to_thread(resolve_webvpn_ip)
+                    if new_ip and new_ip != self.webvpn_ip:
+                        self.webvpn_ip = new_ip
+                        if self._resolver:
+                            self._resolver.target_ip = new_ip
+                    await asyncio.sleep(0.15)
                     continue
                 err = str(e or type(e).__name__)
                 await self._send_http_error(stream, 502, "Bad Gateway", f"WebVPN 上游请求失败: {err}")
@@ -940,6 +1001,68 @@ class BridgeServer:
         except Exception as e:
             return {"ok": False, "error": str(e or type(e).__name__)}
 
+    async def _fetch_merged_clash_yaml(
+        self, upstream_url: str, eff_host: str, include_academic: bool, yaml_tok: str
+    ) -> str:
+        cache_key = f"{upstream_url}|{eff_host}|{include_academic}|{bool(yaml_tok)}"
+        now = time.monotonic()
+        if self._upstream_cache[0] == cache_key and (now - self._upstream_cache[1]) < 60.0 and self._upstream_cache[2]:
+            return self._upstream_cache[2]
+
+        raw_upstream = ""
+        last_err = ""
+        req_hdrs = {"User-Agent": "clash-verge/v2.0.0"}
+
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=12), trust_env=True) as tmp_sess:
+                async with tmp_sess.get(upstream_url, headers=req_hdrs) as resp:
+                    if resp.status == 200:
+                        raw_upstream = await resp.text(errors="replace")
+                    else:
+                        last_err = f"HTTP {resp.status}"
+        except Exception as exc:
+            last_err = str(exc or type(exc).__name__)
+
+        if not raw_upstream and self._session is not None:
+            try:
+                async with self._session.get(
+                    upstream_url, headers=req_hdrs, timeout=ClientTimeout(total=12)
+                ) as resp:
+                    if resp.status == 200:
+                        raw_upstream = await resp.text(errors="replace")
+                    else:
+                        last_err = f"HTTP {resp.status}"
+            except Exception as exc:
+                last_err = str(exc or type(exc).__name__)
+
+        if raw_upstream:
+            try:
+                merged = merge_clash_yaml_with_campus(
+                    raw_upstream,
+                    eff_host,
+                    self.port,
+                    include_academic=include_academic,
+                    auth_token=yaml_tok,
+                )
+                self._upstream_cache = (cache_key, time.monotonic(), merged)
+                return merged
+            except Exception as exc:
+                last_err = str(exc or type(exc).__name__)
+
+        self._log(f"[订阅融合提示] 拉取/融合机场订阅失败 ({last_err})，已回退为独立校园网订阅。")
+        fallback = build_clash_yaml(eff_host, self.port, include_academic=include_academic, auth_token=yaml_tok)
+        return f"# [融合回退] 未能拉取原机场订阅 ({last_err})，当前输出纯校园网订阅\n" + fallback
+
+    def _strip_bridge_auth(self, query_str: str, headers: list[tuple[str, str]]) -> tuple[str, list[tuple[str, str]]]:
+        filtered_hdrs = [(k, v) for k, v in headers if k.lower() != "x-bridge-token"]
+        if not query_str:
+            return "", filtered_hdrs
+        qs_pairs = parse_qs(query_str, keep_blank_values=True)
+        if "token" not in qs_pairs:
+            return query_str, filtered_hdrs
+        qs_pairs.pop("token", None)
+        return urlencode(qs_pairs, doseq=True), filtered_hdrs
+
     async def _handle_local_http(
         self,
         stream: AsyncStreamAdapter,
@@ -947,7 +1070,8 @@ class BridgeServer:
         method: str,
         target: str,
         headers: list[tuple[str, str]],
-    ) -> None:
+        body: bytes = b"",
+    ) -> bool:
         parts = urlsplit(target)
         path = parts.path
         qs = parse_qs(parts.query)
@@ -962,11 +1086,49 @@ class BridgeServer:
                 "No Content",
                 b"",
                 extra_headers=[
-                    ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+                    ("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS"),
                     ("Access-Control-Allow-Headers", "*"),
                 ],
             )
-            return
+            return False
+
+        # 本地直连 AI 反代 (/v1/*) 与通用校园反代 (/proxy/<scheme>/<host>/<port>/*)
+        # 无需 FlClash TUN / 系统代理也能让 AI 客户端与脚本零超时访问校内服务
+        if path == "/v1" or path.startswith("/v1/"):
+            if not self._check_query_token(peer_ip, parts.query, headers):
+                await self._send_http_error(stream, 403, "Forbidden", "缺少或无效的访问令牌 (token)。")
+                return False
+            ai_parts = urlsplit(self.ai_target_url if "://" in self.ai_target_url else f"http://{self.ai_target_url}")
+            ai_scheme = ai_parts.scheme if ai_parts.scheme in ("http", "https") else "http"
+            ai_host, ai_port = parse_target_authority(ai_parts.netloc or "172.31.243.207", ai_scheme)
+            if not is_campus_host(ai_host, include_academic=True):
+                await self._send_http_error(stream, 403, "Forbidden", "AI 目标地址仅允许校内网段或域名。")
+                return False
+            clean_qs, fwd_hdrs = self._strip_bridge_auth(parts.query, headers)
+            base_prefix = ai_parts.path.rstrip("/")
+            fwd_path = f"{base_prefix}{path}" + (f"?{clean_qs}" if clean_qs else "")
+            return await self._forward_http_exchange(
+                stream, ai_scheme, ai_host, ai_port, method, fwd_path, fwd_hdrs, body
+            )
+
+        if path.startswith("/proxy/"):
+            if not self._check_query_token(peer_ip, parts.query, headers):
+                await self._send_http_error(stream, 403, "Forbidden", "缺少或无效的访问令牌 (token)。")
+                return False
+            segs = path[len("/proxy/"):].split("/", 3)
+            if len(segs) < 3 or segs[0] not in ("http", "https") or not segs[2].isdigit():
+                await self._send_http_error(stream, 400, "Bad Request", "反代路径格式应为 /proxy/<http|https>/<host>/<port>/<path>")
+                return False
+            p_scheme, p_host, p_port = segs[0], segs[1], int(segs[2])
+            if not (1 <= p_port <= 65535) or not is_campus_host(p_host, include_academic=True):
+                await self._send_http_error(stream, 403, "Forbidden", "仅允许反代合规校内与学术资源主机。")
+                return False
+            rest_path = "/" + (segs[3] if len(segs) > 3 else "")
+            clean_qs, fwd_hdrs = self._strip_bridge_auth(parts.query, headers)
+            fwd_path = rest_path + (f"?{clean_qs}" if clean_qs else "")
+            return await self._forward_http_exchange(
+                stream, p_scheme, p_host, p_port, method, fwd_path, fwd_hdrs, body
+            )
 
         if path == "/health":
             ca_trusted = await asyncio.to_thread(self.cert_manager.is_ca_trusted)
@@ -982,7 +1144,7 @@ class BridgeServer:
             await self._send_simple_http(
                 stream, 200, "OK", json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
             )
-            return
+            return False
 
         if path == "/ca.crt":
             ca_bytes = self.cert_manager.ca_cert_path.read_bytes()
@@ -994,7 +1156,7 @@ class BridgeServer:
                 "application/x-x509-ca-cert",
                 extra_headers=[("Content-Disposition", 'attachment; filename="hfut-webvpn-ca.crt"')],
             )
-            return
+            return False
 
         if path == "/api/qr":
             import io
@@ -1009,23 +1171,27 @@ class BridgeServer:
             buf = io.BytesIO()
             img.save(buf, format="PNG")
             await self._send_simple_http(stream, 200, "OK", buf.getvalue(), "image/png")
-            return
+            return False
 
         if path in ("/assets/app.png", "/favicon.png") and self.console_html_path:
             icon = self.console_html_path.parent / "assets" / "app.png"
             if icon.exists():
                 await self._send_simple_http(stream, 200, "OK", icon.read_bytes(), "image/png")
-                return
+                return False
 
         # 订阅与配置链接校验远程 Token（本机 loopback 免校验）
         if path.startswith("/sub/") or path == "/proxy.pac" or path.startswith("/api/"):
-            if not self._check_query_token(peer_ip, parts.query):
+            if not self._check_query_token(peer_ip, parts.query, headers):
                 await self._send_http_error(stream, 403, "Forbidden", "缺少或无效的访问令牌 (token)。")
-                return
+                return False
 
         if path == "/sub/clash.yaml":
             yaml_tok = self.auth_token if (self.auth_token and not _is_loopback_ip(eff_host) and eff_host != "localhost") else ""
-            yaml_txt = build_clash_yaml(eff_host, self.port, include_academic=acad, auth_token=yaml_tok)
+            upstream_url = (qs.get("upstream") or [self.upstream_sub_url])[0].strip()
+            if upstream_url and upstream_url.startswith(("http://", "https://")):
+                yaml_txt = await self._fetch_merged_clash_yaml(upstream_url, eff_host, acad, yaml_tok)
+            else:
+                yaml_txt = build_clash_yaml(eff_host, self.port, include_academic=acad, auth_token=yaml_tok)
             await self._send_simple_http(
                 stream,
                 200,
@@ -1038,13 +1204,13 @@ class BridgeServer:
                     ("subscription-userinfo", "upload=0; download=0; total=1099511627776; expire=4102415999"),
                 ],
             )
-            return
+            return False
 
         if path == "/sub/provider.yaml":
             yaml_tok = self.auth_token if (self.auth_token and not _is_loopback_ip(eff_host) and eff_host != "localhost") else ""
             yaml_txt = build_provider_yaml(eff_host, self.port, auth_token=yaml_tok)
             await self._send_simple_http(stream, 200, "OK", yaml_txt.encode("utf-8"), "text/yaml; charset=utf-8")
-            return
+            return False
 
         if path == "/sub/flclash-override.js":
             js_tok = self.auth_token if (self.auth_token and not _is_loopback_ip(eff_host) and eff_host != "localhost") else ""
@@ -1052,14 +1218,60 @@ class BridgeServer:
             await self._send_simple_http(
                 stream, 200, "OK", js_txt.encode("utf-8"), "application/javascript; charset=utf-8"
             )
-            return
+            return False
 
         if path == "/proxy.pac":
             pac_txt = build_pac_js(eff_host, self.port, include_academic=acad)
             await self._send_simple_http(
                 stream, 200, "OK", pac_txt.encode("utf-8"), "application/x-ns-proxy-autoconfig; charset=utf-8"
             )
-            return
+            return False
+
+        if path == "/api/config" and method == "POST":
+            try:
+                req_data = json.loads(body.decode("utf-8") or "{}")
+            except Exception:
+                await self._send_http_error(stream, 400, "Bad Request", "JSON 请求体格式错误。")
+                return False
+            if not isinstance(req_data, dict):
+                await self._send_http_error(stream, 400, "Bad Request", "请求体须为 JSON 对象。")
+                return False
+            new_up = str(req_data.get("upstream_sub_url", self.upstream_sub_url) or "").strip()
+            if new_up and not new_up.startswith(("http://", "https://")):
+                await self._send_http_error(stream, 400, "Bad Request", "机场订阅链接必须以 http:// 或 https:// 开头。")
+                return False
+            new_ai = str(req_data.get("ai_target_url", self.ai_target_url) or "http://172.31.243.207").strip()
+            ai_parts = urlsplit(new_ai if "://" in new_ai else f"http://{new_ai}")
+            ai_host = ai_parts.hostname or ""
+            if not ai_host or not is_campus_host(ai_host, include_academic=True):
+                await self._send_http_error(stream, 400, "Bad Request", "AI 直连目标必须是校内 IP 或 *.hfut.edu.cn 地址。")
+                return False
+
+            self.upstream_sub_url = new_up
+            self.ai_target_url = new_ai
+            self._upstream_cache = ("", 0.0, "")
+            if self.save_prefs_cb:
+                try:
+                    self.save_prefs_cb({"upstream_sub_url": new_up, "ai_target_url": new_ai})
+                except Exception:
+                    pass
+            links = self._current_links(host=eff_host, include_academic=acad)
+            await self._send_simple_http(
+                stream,
+                200,
+                "OK",
+                json.dumps(
+                    {
+                        "ok": True,
+                        "upstream_sub_url": self.upstream_sub_url,
+                        "ai_target_url": self.ai_target_url,
+                        "links": links,
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+                "application/json; charset=utf-8",
+            )
+            return False
 
         if path == "/api/status":
             extra = self.get_status_cb() if self.get_status_cb else {}
@@ -1075,6 +1287,8 @@ class BridgeServer:
                 "port": self.port,
                 "allow_lan": self.allow_lan,
                 "include_academic": acad,
+                "upstream_sub_url": self.upstream_sub_url,
+                "ai_target_url": self.ai_target_url,
                 "links": links,
                 "override_js": build_flclash_override_js(eff_host, self.port, include_academic=acad, auth_token=js_tok),
                 "stats": {
@@ -1088,23 +1302,24 @@ class BridgeServer:
             await self._send_simple_http(
                 stream, 200, "OK", json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
             )
-            return
+            return False
 
         if path == "/api/probe" and method == "POST":
             res = await self._run_probe()
             await self._send_simple_http(
                 stream, 200, "OK", json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
             )
-            return
+            return False
 
         if path in ("/", "/console", "/tutorial") and self.console_html_path and self.console_html_path.exists():
             html = self.console_html_path.read_text(encoding="utf-8")
             links = self._current_links(host=eff_host, include_academic=acad)
             html = html.replace("__LINKS_JSON__", json.dumps(links, ensure_ascii=False))
             await self._send_simple_http(stream, 200, "OK", html.encode("utf-8"), "text/html; charset=utf-8")
-            return
+            return False
 
         await self._send_http_error(stream, 404, "Not Found", f"未知路径: {path}")
+        return False
 
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
@@ -1165,10 +1380,12 @@ class BridgeServer:
                         break
                     continue
 
-                # 相对路径 -> 本地控制台 / 订阅服务 / CA 下载
-                await _read_http_body(stream, headers)
-                await self._handle_local_http(stream, peer_ip, method, target, headers)
-                break
+                # 相对路径 -> 本地控制台 / 订阅服务 / CA 下载 / 直连 AI & 校园反代
+                body = await _read_http_body(stream, headers)
+                keep = await self._handle_local_http(stream, peer_ip, method, target, headers, body=body)
+                if not keep:
+                    break
+                continue
         except Exception:
             pass
         finally:
@@ -1184,14 +1401,19 @@ class BridgeServer:
             ssl_ctx = ssl.create_default_context(cafile=certifi.where())
         except Exception:
             pass
+        self._resolver = DirectWebVPNResolver(self.webvpn_ip)
         connector = TCPConnector(
-            limit=64,
-            force_close=True,
+            limit=48,
+            limit_per_host=24,
+            force_close=False,
+            keepalive_timeout=30,
+            ttl_dns_cache=300,
             ssl=ssl_ctx,
-            resolver=DirectWebVPNResolver(self.webvpn_ip),
+            resolver=self._resolver,
+            socket_factory=make_physical_socket_factory(),
         )
-        timeout = ClientTimeout(total=None, connect=10, sock_read=120)
-        self._session = ClientSession(connector=connector, timeout=timeout)
+        timeout = ClientTimeout(total=None, connect=8, sock_connect=6, sock_read=180)
+        self._session = ClientSession(connector=connector, timeout=timeout, trust_env=False)
         self._server = await asyncio.start_server(self._handle_client, host, port)
         self._log(f"校园网本地网关已启动 (HTTP/HTTPS/SOCKS5 + Clash 订阅): http://{host}:{port}")
 

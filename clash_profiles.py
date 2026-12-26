@@ -62,10 +62,16 @@ def is_campus_host(host: str, include_academic: bool = True) -> bool:
     return False
 
 DIRECT_ANTI_LOOP_RULES = (
+    "PROCESS-NAME,HFUT-WebVPN-Clash,DIRECT",
+    "PROCESS-NAME,HFUT-WebVPN-Clash.exe,DIRECT",
     "DOMAIN-SUFFIX,webvpn.hfut.edu.cn,DIRECT",
     "DOMAIN-SUFFIX,cas.hfut.edu.cn,DIRECT",
     "DOMAIN-SUFFIX,alidns.com,DIRECT",
+    "DOMAIN-SUFFIX,doh.pub,DIRECT",
     "IP-CIDR,120.209.180.217/32,DIRECT,no-resolve",
+    "IP-CIDR,121.251.19.213/32,DIRECT,no-resolve",
+    "IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
+    "IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
 )
 
@@ -103,6 +109,8 @@ def build_clash_yaml(
         '    - "*.local"',
         '    - "webvpn.hfut.edu.cn"',
         '    - "cas.hfut.edu.cn"',
+        '    - "alidns.com"',
+        '    - "doh.pub"',
         "  nameserver:",
         "    - 223.5.5.5",
         "    - 119.29.29.29",
@@ -226,10 +234,16 @@ const main = (config) => {{
   }}
 
   const campusRules = [
+    "PROCESS-NAME,HFUT-WebVPN-Clash,DIRECT",
+    "PROCESS-NAME,HFUT-WebVPN-Clash.exe,DIRECT",
     "DOMAIN-SUFFIX,webvpn.hfut.edu.cn,DIRECT",
     "DOMAIN-SUFFIX,cas.hfut.edu.cn,DIRECT",
     "DOMAIN-SUFFIX,alidns.com,DIRECT",
+    "DOMAIN-SUFFIX,doh.pub,DIRECT",
     "IP-CIDR,120.209.180.217/32,DIRECT,no-resolve",
+    "IP-CIDR,121.251.19.213/32,DIRECT,no-resolve",
+    "IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
+    "IP-CIDR,223.6.6.6/32,DIRECT,no-resolve",
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "DOMAIN-SUFFIX,hfut.edu.cn," + campusGroupName,
     "IP-CIDR,172.31.0.0/16," + campusGroupName + ",no-resolve",
@@ -238,11 +252,113 @@ const main = (config) => {{
     "IP-CIDR,222.195.0.0/18," + campusGroupName + ",no-resolve"{acad_block}
   ];
 
-  config.rules = Array.isArray(config.rules) ? config.rules : [];
+  const campusRuleSet = new Set(campusRules);
+  config.rules = Array.isArray(config.rules) ? config.rules.filter((r) => !campusRuleSet.has(r)) : [];
   config.rules = campusRules.concat(config.rules);
+  if (config.dns && Array.isArray(config.dns["fake-ip-filter"])) {{
+    for (const bypassDom of ["webvpn.hfut.edu.cn", "cas.hfut.edu.cn", "alidns.com", "doh.pub"]) {{
+      if (!config.dns["fake-ip-filter"].includes(bypassDom)) {{
+        config.dns["fake-ip-filter"].push(bypassDom);
+      }}
+    }}
+  }}
+  if (config.tun && Array.isArray(config.tun["route-exclude-address"])) {{
+    const campusExclude = new Set(["172.16.0.0/12", "172.31.0.0/16", "210.45.240.0/20", "121.251.16.0/20", "222.195.0.0/18"]);
+    config.tun["route-exclude-address"] = config.tun["route-exclude-address"].filter((c) => !campusExclude.has(c));
+  }}
   return config;
 }}
 """
+
+
+def merge_clash_yaml_with_campus(
+    upstream_yaml: str,
+    proxy_host: str,
+    proxy_port: int,
+    include_academic: bool = True,
+    auth_token: str = "",
+) -> str:
+    """将用户现有的机场 Clash YAML 与 HFUT 校园网规则无损融合，使外网节点与校园内网同时生效。"""
+    import yaml
+
+    cfg = yaml.safe_load(upstream_yaml)
+    if not isinstance(cfg, dict):
+        raise ValueError("上游 Clash 订阅返回的不是有效的 YAML 配置对象")
+
+    http_name = "🏫 HFUT WebVPN 网关 (推荐)"
+    socks_name = "🏫 HFUT WebVPN SOCKS5"
+    campus_group = "🏫 校园内网"
+    acad_group = "📚 校内文献库"
+
+    http_node: dict = {
+        "name": http_name,
+        "type": "http",
+        "server": proxy_host,
+        "port": proxy_port,
+        "skip-cert-verify": True,
+    }
+    socks_node: dict = {
+        "name": socks_name,
+        "type": "socks5",
+        "server": proxy_host,
+        "port": proxy_port,
+        "skip-cert-verify": True,
+    }
+    if auth_token:
+        http_node["username"] = "hfut"
+        http_node["password"] = auth_token
+        socks_node["username"] = "hfut"
+        socks_node["password"] = auth_token
+
+    old_proxies = [
+        p
+        for p in (cfg.get("proxies") or [])
+        if isinstance(p, dict) and p.get("name") not in (http_name, socks_name, "🏫 HFUT 校园内网网关")
+    ]
+    cfg["proxies"] = [http_node, socks_node] + old_proxies
+
+    old_groups = [
+        g
+        for g in (cfg.get("proxy-groups") or [])
+        if isinstance(g, dict) and g.get("name") not in (campus_group, acad_group)
+    ]
+    new_groups: list[dict] = [
+        {"name": campus_group, "type": "select", "proxies": [http_name, socks_name, "DIRECT"]}
+    ]
+    if include_academic:
+        new_groups.append({"name": acad_group, "type": "select", "proxies": [http_name, "DIRECT"]})
+    cfg["proxy-groups"] = new_groups + old_groups
+
+    campus_rules: list[str] = list(DIRECT_ANTI_LOOP_RULES)
+    campus_rules.append(f"DOMAIN-SUFFIX,hfut.edu.cn,{campus_group}")
+    for cidr in CAMPUS_CIDRS:
+        campus_rules.append(f"IP-CIDR,{cidr},{campus_group},no-resolve")
+    if include_academic:
+        for dom in ACADEMIC_DOMAINS:
+            campus_rules.append(f"DOMAIN-SUFFIX,{dom},{acad_group}")
+
+    campus_rule_set = set(campus_rules)
+    old_rules = [r for r in (cfg.get("rules") or []) if r not in campus_rule_set]
+    cfg["rules"] = campus_rules + old_rules
+
+    dns_cfg = cfg.get("dns")
+    if isinstance(dns_cfg, dict):
+        fip = dns_cfg.get("fake-ip-filter")
+        if isinstance(fip, list):
+            for dom in ("webvpn.hfut.edu.cn", "cas.hfut.edu.cn", "alidns.com", "doh.pub"):
+                if dom not in fip:
+                    fip.append(dom)
+
+    tun_cfg = cfg.get("tun")
+    if isinstance(tun_cfg, dict):
+        excl = tun_cfg.get("route-exclude-address")
+        if isinstance(excl, list):
+            drop = {"172.16.0.0/12", *CAMPUS_CIDRS}
+            tun_cfg["route-exclude-address"] = [c for c in excl if c not in drop]
+
+    dumped = yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False)
+    header = "# HFUT WebVPN Clash · 已融合原机场订阅与校园内网规则\n"
+    return header + dumped
 
 
 def build_pac_js(proxy_host: str, proxy_port: int, include_academic: bool = True) -> str:
@@ -305,6 +421,7 @@ def build_import_links(
     encoded_sub = quote(sub_url, safe="")
     encoded_lan_sub = quote(lan_sub_url, safe="")
 
+    lan_tok_qs = f"?token={quote(token, safe='')}" if token else ""
     return {
         "base_url": local_base,
         "sub_url": sub_url,
@@ -323,4 +440,6 @@ def build_import_links(
         "lan_clash_deeplink": f"clash://install-config?url={encoded_lan_sub}&name={profile_name}",
         "lan_http_proxy": f"http://{eff_lan_host}:{port}",
         "lan_socks5_proxy": f"socks5://{eff_lan_host}:{port}",
+        "ai_base_url": f"{local_base}/v1",
+        "lan_ai_base_url": f"{lan_base}/v1{lan_tok_qs}",
     }

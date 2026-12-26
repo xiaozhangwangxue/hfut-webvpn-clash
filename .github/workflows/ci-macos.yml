@@ -1,4 +1,4 @@
-name: Tests & macOS Build
+name: Tests & Multi-Platform Release
 
 on:
   push:
@@ -28,8 +28,6 @@ jobs:
     needs: test
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-15
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -49,14 +47,83 @@ jobs:
           cp -R dist/HFUT-WebVPN-Clash.app dmg_stage/
           ln -s /Applications dmg_stage/Applications
           hdiutil create -volname "HFUT WebVPN Clash" -srcfolder dmg_stage -ov -format UDZO -imagekey zlib-level=9 release_assets/HFUT-WebVPN-Clash-macOS-arm64.dmg
-          (cd release_assets && shasum -a 256 HFUT-WebVPN-Clash-macOS-arm64.dmg > SHA256SUMS.txt)
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: macos-dmg
+          name: release-macos
           path: release_assets/*
-      - name: Publish Release on tag
-        if: startsWith(github.ref, 'refs/tags/v')
+
+  build-windows:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Build Windows portable bundle
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm build_windows.spec
+          & .\dist\HFUT-WebVPN-Clash\HFUT-WebVPN-Clash.exe --smoke-test
+          if (!(Test-Path smoke_ok.txt)) { throw "Windows smoke test failed" }
+          Remove-Item smoke_ok.txt -Force
+          New-Item -ItemType Directory -Force -Path release_assets | Out-Null
+          Compress-Archive -Path dist\HFUT-WebVPN-Clash -DestinationPath release_assets\HFUT-WebVPN-Clash-Windows-x64.zip -CompressionLevel Optimal
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release_assets/*
+
+  build-linux:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux Tk & build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk python3-venv python3-dev tk-dev libx11-6 libxcb1
+          /usr/bin/python3 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/pip install -r requirements.txt
+      - name: Build Linux x86_64 bundle
+        run: |
+          .venv/bin/pyinstaller --noconfirm build_linux.spec
+          ./dist/HFUT-WebVPN-Clash/HFUT-WebVPN-Clash --smoke-test
+          test -f smoke_ok.txt && rm -f smoke_ok.txt
+          mkdir -p release_assets
+          tar -C dist -czf release_assets/HFUT-WebVPN-Clash-Linux-x86_64.tar.gz HFUT-WebVPN-Clash
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: release_assets/*
+
+  release:
+    needs: [build-macos, build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all_assets
+      - name: Collect assets & generate SHA256SUMS.txt
+        run: |
+          mkdir -p release_assets
+          find all_assets -type f -exec cp {} release_assets/ \;
+          (cd release_assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release_assets
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: release_assets/*

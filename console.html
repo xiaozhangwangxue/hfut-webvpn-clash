@@ -8,47 +8,48 @@
   <style>
     :root {
       --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
-      --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
     }
 
     html[data-theme="dark"] {
       --bg: #050811;
-      --bg-card: rgba(17, 24, 39, 0.76);
-      --bg-subtle: rgba(30, 41, 59, 0.68);
-      --border: rgba(148, 163, 184, 0.16);
-      --border-strong: rgba(56, 189, 248, 0.42);
+      --bg-card: rgba(15, 23, 42, 0.84);
+      --bg-subtle: rgba(30, 41, 59, 0.72);
+      --bg-input: rgba(15, 23, 42, 0.9);
+      --border: rgba(148, 163, 184, 0.2);
+      --border-strong: rgba(56, 189, 248, 0.5);
       --text: #f1f5f9;
       --text-secondary: #94a3b8;
       --accent: #38bdf8;
       --accent-2: #34d399;
       --accent-3: #818cf8;
-      --accent-glow: rgba(56, 189, 248, 0.16);
-      --dot-color: rgba(148, 163, 184, 0.18);
+      --accent-glow: rgba(56, 189, 248, 0.14);
+      --dot-color: rgba(148, 163, 184, 0.16);
       --code-bg: #0b1120;
       --code-header: #111a2e;
       --code-text: #e2e8f0;
       --pill-bg: rgba(16, 185, 129, 0.14);
       --pill-text: #34d399;
-      --pill-border: rgba(52, 211, 153, 0.32);
+      --pill-border: rgba(52, 211, 153, 0.34);
       --warn-bg: rgba(245, 158, 11, 0.14);
       --warn-text: #fbbf24;
-      --warn-border: rgba(251, 191, 36, 0.32);
+      --warn-border: rgba(251, 191, 36, 0.34);
       --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
     }
 
     html[data-theme="light"] {
       --bg: #f4f7fb;
-      --bg-card: rgba(255, 255, 255, 0.9);
-      --bg-subtle: rgba(241, 245, 249, 0.92);
-      --border: rgba(15, 23, 42, 0.1);
-      --border-strong: rgba(37, 99, 235, 0.36);
+      --bg-card: rgba(255, 255, 255, 0.95);
+      --bg-subtle: rgba(241, 245, 249, 0.94);
+      --bg-input: #ffffff;
+      --border: rgba(15, 23, 42, 0.12);
+      --border-strong: rgba(37, 99, 235, 0.42);
       --text: #0f172a;
       --text-secondary: #475569;
       --accent: #2563eb;
       --accent-2: #059669;
       --accent-3: #7c3aed;
-      --accent-glow: rgba(37, 99, 235, 0.12);
-      --dot-color: rgba(15, 23, 42, 0.12);
+      --accent-glow: rgba(37, 99, 235, 0.1);
+      --dot-color: rgba(15, 23, 42, 0.1);
       --code-bg: #0f172a;
       --code-header: #1e293b;
       --code-text: #e2e8f0;
@@ -69,7 +70,7 @@
       color: var(--text);
       line-height: 1.6;
       overflow-x: hidden;
-      transition: background 0.35s var(--ease-spring), color 0.35s var(--ease-spring);
+      transition: background 0.25s ease, color 0.25s ease;
     }
 
     .bg-canvas { position: fixed; inset: 0; z-index: -2; pointer-events: none; overflow: hidden; }
@@ -81,23 +82,27 @@
       -webkit-mask-image: radial-gradient(ellipse 85% 75% at 50% 15%, #000 35%, transparent 100%);
     }
     .aurora {
-      position: absolute; width: 70vw; height: 46vh;
-      filter: blur(95px); opacity: 0.3; border-radius: 50%;
-      animation: auroraFloat 14s ease-in-out infinite alternate;
+      position: absolute; width: 65vw; height: 42vh;
+      filter: blur(60px); opacity: 0.24; border-radius: 50%;
+      will-change: transform;
+      animation: auroraFloat 16s ease-in-out infinite alternate;
     }
     .aurora-1 { top: -16vh; left: -10vw; background: radial-gradient(circle, #06b6d4, transparent 68%); }
     .aurora-2 { top: -10vh; right: -12vw; background: radial-gradient(circle, #2563eb, transparent 68%); animation-delay: -6s; }
     @keyframes auroraFloat {
       0% { transform: translate(0, 0) scale(1); }
-      100% { transform: translate(5vw, 4vh) scale(1.12); }
+      100% { transform: translate(4vw, 3vh) scale(1.08); }
     }
 
-    .container { max-width: 1080px; margin: 0 auto; padding: 24px 20px 80px; }
+    @media (prefers-reduced-motion: reduce) {
+      .aurora, .hero-border-glow, .status-dot { animation: none !important; }
+    }
+
+    .container { max-width: 1100px; margin: 0 auto; padding: 24px 20px 80px; }
 
     .topbar {
       display: flex; align-items: center; justify-content: space-between;
       flex-wrap: wrap; gap: 14px; margin-bottom: 22px;
-      animation: blurFadeIn 0.55s var(--ease-spring) both;
     }
     .brand { display: flex; align-items: center; gap: 14px; }
     .brand img { width: 48px; height: 48px; border-radius: 13px; box-shadow: 0 8px 22px rgba(37, 99, 235, 0.32); }
@@ -111,10 +116,10 @@
       border: 1px solid var(--pill-border); font-size: 12px; font-weight: 600;
     }
     .status-pill.warn { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-border); }
-    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 0 currentColor; animation: pulseRing 2s infinite; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: pulseRing 2.2s infinite; }
     @keyframes pulseRing {
-      0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.6); }
-      70% { box-shadow: 0 0 0 8px rgba(52, 211, 153, 0); }
+      0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55); }
+      70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); }
       100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
     }
 
@@ -122,24 +127,24 @@
       display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px;
       border-radius: 999px; border: 1px solid var(--border); background: var(--bg-card);
       color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer;
-      backdrop-filter: blur(12px); transition: all 0.25s var(--ease-spring);
+      transition: border-color 0.18s ease, background 0.18s ease;
     }
-    .theme-btn:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+    .theme-btn:hover { border-color: var(--border-strong); background: var(--bg-subtle); }
 
     /* Moving Border Hero */
     .hero-wrap {
       position: relative; border-radius: 22px; padding: 1.5px; margin-bottom: 22px;
-      overflow: hidden; box-shadow: var(--shadow); animation: blurFadeIn 0.65s var(--ease-spring) 0.05s both;
+      overflow: hidden; box-shadow: var(--shadow);
     }
     .hero-border-glow {
-      position: absolute; inset: -120%;
+      position: absolute; inset: -120%; pointer-events: none;
       background: conic-gradient(from 0deg, transparent 0deg, #06b6d4 55deg, #2563eb 120deg, #34d399 180deg, transparent 245deg);
-      animation: rotateBorder 8s linear infinite; z-index: 0;
+      animation: rotateBorder 10s linear infinite; z-index: 0;
     }
     @keyframes rotateBorder { to { transform: rotate(360deg); } }
     .hero-inner {
       position: relative; z-index: 1; background: var(--bg-card);
-      backdrop-filter: blur(22px); border-radius: 20.5px; padding: 26px 28px;
+      backdrop-filter: blur(12px); border-radius: 20.5px; padding: 24px 26px;
       display: grid; grid-template-columns: 1fr auto; gap: 20px; align-items: center;
     }
     @media (max-width: 780px) { .hero-inner { grid-template-columns: 1fr; } }
@@ -149,11 +154,11 @@
       text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); margin-bottom: 8px;
     }
     .hero-title {
-      margin: 0 0 8px; font-size: 28px; font-weight: 850; letter-spacing: -0.025em;
+      margin: 0 0 8px; font-size: 27px; font-weight: 850; letter-spacing: -0.025em;
       background: linear-gradient(125deg, var(--text) 20%, var(--accent) 60%, var(--accent-2) 100%);
       -webkit-background-clip: text; -webkit-text-fill-color: transparent;
     }
-    .hero-desc { margin: 0 0 16px; color: var(--text-secondary); font-size: 14px; }
+    .hero-desc { margin: 0 0 14px; color: var(--text-secondary); font-size: 13.5px; }
 
     .url-bar {
       display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
@@ -161,8 +166,20 @@
     }
     .url-code {
       font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-      font-size: 13.5px; font-weight: 700; color: var(--accent); word-break: break-all; flex: 1;
+      font-size: 13px; font-weight: 700; color: var(--accent); word-break: break-all; flex: 1;
+      cursor: text; user-select: text;
     }
+
+    .merge-bar {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px;
+      padding: 10px 12px; border-radius: 13px; background: var(--bg-subtle); border: 1px dashed var(--border);
+    }
+    .text-input {
+      flex: 1; min-width: 210px; padding: 9px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--bg-input); color: var(--text);
+      font-size: 13px; outline: none; transition: border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .text-input:focus { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--accent-glow); }
 
     .qr-panel {
       display: flex; flex-direction: column; align-items: center; gap: 8px;
@@ -171,50 +188,50 @@
     .qr-panel img { width: 128px; height: 128px; border-radius: 10px; background: #fff; padding: 4px; }
     .qr-caption { font-size: 11.5px; color: var(--text-secondary); text-align: center; }
 
+    /* 稳定不位移按钮：取消 hover translateY，防止边缘抖动与多击漏触 */
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 7px;
       border: 1px solid transparent; border-radius: 11px; padding: 9px 15px;
       font-size: 13px; font-weight: 650; cursor: pointer; text-decoration: none;
-      transition: transform 0.2s var(--ease-bounce), box-shadow 0.2s ease, background 0.2s ease;
+      user-select: none; -webkit-tap-highlight-color: transparent;
+      transition: filter 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, background 0.16s ease;
     }
-    .btn:active { transform: scale(0.96); }
+    .btn:active { filter: brightness(0.92); transform: scale(0.985); }
+    .btn:disabled { opacity: 0.65; cursor: wait; }
     .btn-primary {
       background: linear-gradient(135deg, #0ea5e9, #2563eb); color: #fff;
-      box-shadow: 0 8px 20px rgba(37, 99, 235, 0.34);
+      box-shadow: 0 6px 16px rgba(37, 99, 235, 0.3);
     }
-    .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 12px 26px rgba(37, 99, 235, 0.45); }
+    .btn-primary:hover { filter: brightness(1.09); box-shadow: 0 8px 22px rgba(37, 99, 235, 0.45); }
     .btn-emerald {
       background: linear-gradient(135deg, #10b981, #059669); color: #fff;
-      box-shadow: 0 8px 20px rgba(16, 185, 129, 0.32);
+      box-shadow: 0 6px 16px rgba(16, 185, 129, 0.28);
     }
-    .btn-emerald:hover { transform: translateY(-2px); }
+    .btn-emerald:hover { filter: brightness(1.09); box-shadow: 0 8px 22px rgba(16, 185, 129, 0.42); }
     .btn-ghost {
       background: var(--bg-subtle); color: var(--text); border-color: var(--border);
     }
-    .btn-ghost:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+    .btn-ghost:hover { border-color: var(--border-strong); background: var(--bg-card); }
 
     /* Bento Grid + Spotlight */
     .bento-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
     .col-12 { grid-column: span 12; }
-    .col-6 { grid-column: span 6; }
-    .col-4 { grid-column: span 4; }
-    @media (max-width: 820px) { .col-6, .col-4 { grid-column: span 12; } }
 
     .spotlight-card {
       position: relative; background: var(--bg-card); border: 1px solid var(--border);
-      border-radius: 18px; padding: 20px 22px; backdrop-filter: blur(16px);
-      overflow: hidden; transition: border-color 0.3s ease, transform 0.3s var(--ease-spring);
-      animation: blurFadeIn 0.65s var(--ease-spring) both;
+      border-radius: 18px; padding: 20px 22px; backdrop-filter: blur(10px);
+      overflow: hidden; contain: layout style;
+      transition: border-color 0.25s ease;
     }
     .spotlight-card::before {
       content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0;
       background: radial-gradient(360px circle at var(--mx, 50%) var(--my, 50%), var(--accent-glow), transparent 65%);
-      transition: opacity 0.3s ease;
+      transition: opacity 0.25s ease;
     }
     .spotlight-card:hover { border-color: var(--border-strong); }
     .spotlight-card:hover::before { opacity: 1; }
 
-    .card-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+    .card-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
     .card-title-left { display: flex; align-items: center; gap: 10px; }
     .step-badge {
       width: 26px; height: 26px; border-radius: 8px;
@@ -223,6 +240,11 @@
     }
     .card-title { margin: 0; font-size: 15.5px; font-weight: 750; }
     .muted { color: var(--text-secondary); font-size: 13px; margin: 0 0 12px; }
+
+    .alert-box {
+      padding: 12px 14px; border-radius: 12px; background: var(--warn-bg);
+      border: 1px solid var(--warn-border); color: var(--text); font-size: 12.8px; margin-bottom: 12px;
+    }
 
     /* Sliding Tabs */
     .tabs-bar {
@@ -233,26 +255,27 @@
     .tab-indicator {
       position: absolute; top: 4px; left: 4px; height: calc(100% - 8px);
       border-radius: 9px; background: linear-gradient(135deg, #0ea5e9, #2563eb);
-      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.32);
-      transition: transform 0.3s var(--ease-spring), width 0.3s var(--ease-spring); z-index: 0;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+      pointer-events: none;
+      transition: transform 0.25s var(--ease-spring), width 0.25s var(--ease-spring); z-index: 0;
     }
     .tab-btn {
       position: relative; z-index: 1; background: transparent; border: none;
       color: var(--text-secondary); font-size: 13px; font-weight: 650;
-      padding: 7px 14px; border-radius: 9px; cursor: pointer; transition: color 0.2s ease;
+      padding: 8px 14px; border-radius: 9px; cursor: pointer; transition: color 0.18s ease;
     }
     .tab-btn.active { color: #fff; }
-    .tab-panel { display: none; animation: fadeSlide 0.3s var(--ease-spring) both; }
-    .tab-panel.active { display: block; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; animation: fadeSlide 0.22s var(--ease-spring) both; }
     @keyframes fadeSlide {
-      from { opacity: 0; transform: translateY(6px); }
+      from { opacity: 0; transform: translateY(4px); }
       to { opacity: 1; transform: translateY(0); }
     }
 
-    .terminal-box { border-radius: 13px; overflow: hidden; border: 1px solid rgba(148, 163, 184, 0.16); background: var(--code-bg); margin-top: 8px; }
+    .terminal-box { border-radius: 13px; overflow: hidden; border: 1px solid rgba(148, 163, 184, 0.18); background: var(--code-bg); margin-top: 8px; }
     .terminal-head {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 8px 12px; background: var(--code-header); border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+      padding: 8px 12px; background: var(--code-header); border-bottom: 1px solid rgba(148, 163, 184, 0.12);
     }
     .mac-dots { display: flex; align-items: center; gap: 6px; }
     .mac-dots i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
@@ -263,16 +286,19 @@
     .terminal-box pre {
       margin: 0; padding: 14px; color: var(--code-text);
       font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px;
-      line-height: 1.55; overflow-x: auto; max-height: 300px;
+      line-height: 1.55; overflow-x: auto; max-height: 300px; user-select: text;
     }
 
-    .link-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 10px; }
+    .link-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; margin-top: 10px; }
     .link-item {
       padding: 12px 14px; border-radius: 12px; background: var(--bg-subtle); border: 1px solid var(--border);
       display: flex; flex-direction: column; gap: 8px;
     }
     .link-item-title { font-size: 12.5px; font-weight: 700; color: var(--text); }
-    .link-item-val { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: var(--accent); word-break: break-all; }
+    .link-item-val {
+      font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--accent);
+      word-break: break-all; cursor: pointer; user-select: text;
+    }
 
     .metrics-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
     @media (max-width: 720px) { .metrics-row { grid-template-columns: repeat(2, 1fr); } }
@@ -287,17 +313,13 @@
     .badge-err { color: #f87171; font-weight: 700; }
 
     .toast {
-      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px);
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(16px);
       background: #0f172a; color: #f8fafc; padding: 10px 18px; border-radius: 999px;
-      border: 1px solid rgba(56, 189, 248, 0.4); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
-      font-size: 13px; font-weight: 600; opacity: 0; pointer-events: none; transition: all 0.28s var(--ease-spring); z-index: 99;
+      border: 1px solid rgba(56, 189, 248, 0.45); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+      font-size: 13px; font-weight: 600; opacity: 0; pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease; z-index: 99;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-
-    @keyframes blurFadeIn {
-      from { opacity: 0; filter: blur(8px); transform: translateY(10px); }
-      to { opacity: 1; filter: blur(0); transform: translateY(0); }
-    }
   </style>
 </head>
 <body>
@@ -309,13 +331,13 @@
         <img src="/assets/app.png" alt="HFUT WebVPN Clash" />
         <div>
           <h1 class="brand-title">HFUT WebVPN Clash</h1>
-          <p class="brand-sub">合肥工业大学校园内网透明网关 · FlClash / Clash Meta 订阅引擎</p>
+          <p class="brand-sub">合肥工业大学校园内网透明网关 · 机场融合订阅 &amp; 本地 AI 直连反代</p>
         </div>
       </div>
       <div class="top-actions">
         <div class="status-pill" id="cookie-pill"><span class="status-dot"></span><span id="cookie-text">检测 Cookie 中...</span></div>
-        <div class="status-pill" id="ca-pill"><span id="ca-text">检测 HTTPS 证书...</span></div>
-        <button class="theme-btn" id="theme-toggle" onclick="toggleTheme()">🌓 切换主题</button>
+        <div class="status-pill" id="ca-pill"><span class="status-dot"></span><span id="ca-text">检测 HTTPS 证书...</span></div>
+        <button type="button" class="theme-btn" id="theme-toggle" onclick="toggleTheme()">🌓 切换主题</button>
       </div>
     </div>
 
@@ -324,22 +346,27 @@
       <div class="hero-border-glow"></div>
       <div class="hero-inner">
         <div>
-          <div class="hero-kicker">⚡ 一键导入 FlClash · 校外直连校园内网</div>
+          <div class="hero-kicker">⚡ 一键导入 FlClash · 校外直连校园内网 · 机场共存</div>
           <h2 class="hero-title">把 WebVPN Cookie 变成标准 Clash 节点</h2>
           <p class="hero-desc">
-            无需打开学校 WebVPN 网页套娃链接，在 FlClash 导入后即可在浏览器/终端直接访问
-            <code>jxglstu.hfut.edu.cn</code>、<code>one.hfut.edu.cn</code>、<code>172.31.*</code>、知网 / IEEE 等校内资源。
+            支持一键直连 <code>jxglstu.hfut.edu.cn</code>、<code>one.hfut.edu.cn</code>、<code>172.31.*</code>、<code>222.195.*</code>、知网 / IEEE。
+            若平时需要同时上外网与访问 <code>172.31.243.207</code>，请在下方粘贴现有 Clash 机场订阅实现一键融合。
           </p>
           <div class="url-bar">
-            <span class="url-code" id="sub-url-text"></span>
+            <span class="url-code selectable" id="sub-url-text"></span>
             <a class="btn btn-emerald" id="flclash-btn" href="#">⚡ 一键导入 FlClash</a>
-            <button class="btn btn-primary" onclick="copyTextById('sub-url-text', 'FlClash 订阅链接')">📋 复制订阅链接</button>
+            <button type="button" class="btn btn-primary" onclick="copyTextById('sub-url-text', 'FlClash 订阅链接', this)">📋 复制订阅链接</button>
+          </div>
+          <div class="merge-bar">
+            <input type="url" class="text-input" id="upstream-sub-input" placeholder="可选：粘贴你现有的机场 Clash 订阅 URL（融合后外网与校内网同时通，不必来回切换）" />
+            <button type="button" class="btn btn-primary" id="save-upstream-btn" onclick="saveBridgeConfig(false, this)">🔗 保存并融合订阅</button>
+            <button type="button" class="btn btn-ghost" id="clear-upstream-btn" onclick="saveBridgeConfig(true, this)">恢复纯校内</button>
           </div>
         </div>
         <div class="qr-panel">
           <img id="qr-img" alt="FlClash 局域网订阅二维码" />
           <div class="qr-caption">手机扫码导入（局域网 IP）<br /><code id="qr-ip-label" style="color:var(--accent);"></code></div>
-          <button class="btn btn-ghost" style="padding:5px 10px;font-size:11.5px;width:100%;" onclick="copyTextById('lan-sub-hidden', '局域网扫码订阅链接')">📋 复制扫码链接</button>
+          <button type="button" class="btn btn-ghost" style="padding:6px 10px;font-size:11.5px;width:100%;" onclick="copyTextById('lan-sub-hidden', '局域网扫码订阅链接', this)">📋 复制扫码链接</button>
           <span id="lan-sub-hidden" style="display:none;"></span>
         </div>
       </div>
@@ -350,38 +377,40 @@
       <div class="spotlight-card col-12">
         <div class="card-header">
           <div class="card-title-left"><span class="step-badge">1</span><h3 class="card-title">选择适合你的接入模式</h3></div>
-          <button class="btn btn-ghost" onclick="runProbe()">🔍 实时测速校园网通路</button>
+          <button type="button" class="btn btn-ghost" id="probe-btn" onclick="runProbe(this)">🔍 实时测速校园网通路</button>
         </div>
         <div id="probe-box" class="muted" style="display:none;padding:10px 12px;border-radius:10px;background:var(--bg-subtle);border:1px solid var(--border);margin-bottom:12px;"></div>
 
         <div class="tabs-bar" id="tabs-bar">
           <div class="tab-indicator" id="tab-indicator"></div>
-          <button class="tab-btn active" data-tab="flclash">独立接入 FlClash（最简单）</button>
-          <button class="tab-btn" data-tab="coexist">与现有机场共存（覆写脚本）</button>
-          <button class="tab-btn" data-tab="ca">HTTPS 根证书与系统 PAC</button>
-          <button class="tab-btn" data-tab="all-links">全部导入地址汇总</button>
+          <button type="button" class="tab-btn active" data-tab="flclash">FlClash 接入（推荐）</button>
+          <button type="button" class="tab-btn" data-tab="ai">🤖 AI 客户端直连 (/v1)</button>
+          <button type="button" class="tab-btn" data-tab="coexist">手动脚本覆写共存</button>
+          <button type="button" class="tab-btn" data-tab="ca">HTTPS 根证书与系统 PAC</button>
+          <button type="button" class="tab-btn" data-tab="all-links">全部导入地址汇总</button>
         </div>
 
         <div class="tab-panel active" id="panel-flclash">
-          <p class="muted">
-            <strong>导入后请确认这两步才会真正走校园网：</strong><br />
-            1）在 FlClash 左侧 <strong>「配置」</strong> 中<strong>点击切换选中 <code>hfut-campus-clash.yaml</code></strong>（若不想切走你原有的科学上网机场，请切到右侧 <strong>「与现有机场共存」</strong> 标签使用覆写脚本）；<br />
-            2）开启 FlClash 的 <strong>TUN 虚拟网卡</strong>（访问 <code>172.31.*</code> 内网 IP 必须开 TUN，因为 macOS 系统代理默认绕过 <code>172.31.*</code>；<code>*.hfut.edu.cn</code> 与 <code>222.195.*</code> 两种模式均支持）。
-          </p>
+          <div class="alert-box">
+            <strong>遇到 <code>172.31.243.207:80</code> 连接超时 (<code>UND_ERR_CONNECT_TIMEOUT</code>)？排查这 3 点：</strong><br />
+            1）<strong>不要切换回未融合的纯机场订阅</strong>（纯机场配置含 <code>172.16.0.0/12,DIRECT</code> 会把校内 IP 直接放行导致超时）——在上方输入框填入现有机场订阅点「保存并融合订阅」，再点「⚡ 一键导入 FlClash」即可外网+校内网同时通；<br />
+            2）<strong>FlClash 必须开启 TUN 虚拟网卡模式</strong>（系统代理模式默认绕过 <code>172.31.*</code> 内网段）；<br />
+            3）AI 开发工具可直接切右侧 <strong>「🤖 AI 客户端直连 (/v1)」</strong>，使用 <code>http://127.0.0.1:8790/v1</code> 无需 TUN 永不超时。
+          </div>
           <div class="link-grid">
             <div class="link-item">
               <div class="link-item-title">本机 Clash / FlClash 订阅链接</div>
-              <div class="link-item-val" id="l-sub"></div>
-              <div><button class="btn btn-ghost" onclick="copyTextById('l-sub', '本机订阅链接')">复制</button></div>
+              <div class="link-item-val selectable" id="l-sub"></div>
+              <div><button type="button" class="btn btn-ghost" onclick="copyTextById('l-sub', '本机订阅链接', this)">复制</button></div>
             </div>
             <div class="link-item">
               <div class="link-item-title">局域网扫码 / 其他设备分享链接（含内网 IP）</div>
-              <div class="link-item-val" id="l-lan-sub"></div>
-              <div><button class="btn btn-ghost" onclick="copyTextById('l-lan-sub', '局域网订阅链接')">复制</button></div>
+              <div class="link-item-val selectable" id="l-lan-sub"></div>
+              <div><button type="button" class="btn btn-ghost" onclick="copyTextById('l-lan-sub', '局域网订阅链接', this)">复制</button></div>
             </div>
             <div class="link-item">
               <div class="link-item-title">FlClash / Clash 深链唤起</div>
-              <div class="link-item-val" id="l-deep"></div>
+              <div class="link-item-val selectable" id="l-deep"></div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <a class="btn btn-primary" id="a-flclash" href="#">FlClash 导入</a>
                 <a class="btn btn-ghost" id="a-clash" href="#">Clash 通用导入</a>
@@ -390,35 +419,58 @@
           </div>
         </div>
 
+        <div class="tab-panel" id="panel-ai">
+          <p class="muted">
+            对于 Antigravity、OpenClaw、Claude Code、Cherry Studio、Cursor 或 Python <code>openai</code> SDK，Node.js / Undici 默认不走系统 HTTP 代理；把 <strong>Base URL</strong> 设为本机直连地址即可<strong>完全绕开 FlClash 开关与内网代理绕过限制</strong>，SSE 流式与 reasoning 长输出稳定不断连。
+          </p>
+          <div class="link-grid" style="margin-bottom:10px;">
+            <div class="link-item">
+              <div class="link-item-title">OpenAI 兼容本地直连 Base URL（填进 AI 客户端）</div>
+              <div class="link-item-val selectable" id="l-ai-base"></div>
+              <div><button type="button" class="btn btn-primary" onclick="copyTextById('l-ai-base', 'AI Base URL', this)">📋 复制 AI 接口地址</button></div>
+            </div>
+            <div class="link-item">
+              <div class="link-item-title">局域网内其他设备调用 AI（含 Token）</div>
+              <div class="link-item-val selectable" id="l-lan-ai-base"></div>
+              <div><button type="button" class="btn btn-ghost" onclick="copyTextById('l-lan-ai-base', '局域网 AI 接口地址', this)">复制</button></div>
+            </div>
+          </div>
+          <div class="merge-bar" style="margin-top:0;">
+            <span style="font-size:12.5px;color:var(--text-secondary);">上游校内 AI 平台目标地址：</span>
+            <input type="url" class="text-input" id="ai-target-input" placeholder="默认 http://172.31.243.207" />
+            <button type="button" class="btn btn-ghost" onclick="saveAiTarget(this)">保存 AI 目标地址</button>
+          </div>
+        </div>
+
         <div class="tab-panel" id="panel-coexist">
-          <p class="muted">如果你平时已经开着自己的科学上网机场订阅，不想切换配置文件：在 FlClash <strong>工具 → 脚本覆写 (Script)</strong> 新建脚本并粘贴下方代码，即可在保留所有机场节点的同时让校内域名/IP 自动走学校 WebVPN！</p>
+          <p class="muted">若不想粘贴机场链接给本地融合器，可在 FlClash <strong>工具 → 脚本覆写 (Script)</strong> 新建脚本并粘贴下方代码，绑定到你当前的机场订阅即可共存：</p>
           <div class="terminal-box">
             <div class="terminal-head">
               <div class="mac-dots"><i></i><i></i><i></i><span class="term-lang">flclash-override.js</span></div>
-              <button class="btn btn-ghost" style="padding:4px 10px;font-size:12px" onclick="copyTextById('override-code', 'FlClash 全局覆写脚本')">复制脚本</button>
+              <button type="button" class="btn btn-ghost" style="padding:4px 10px;font-size:12px" onclick="copyTextById('override-code', 'FlClash 全局覆写脚本', this)">复制脚本</button>
             </div>
             <pre id="override-code">加载中...</pre>
           </div>
         </div>
 
         <div class="tab-panel" id="panel-ca">
-          <p class="muted">访问 <code>http://jxglstu.hfut.edu.cn</code>、<code>http://172.31.243.207</code> 等 HTTP 站点无需证书；若需在浏览器直连 <code>https://one.hfut.edu.cn</code>、<code>https://ehall.hfut.edu.cn</code> 等校内 HTTPS 站点，请信任本机生成的 Root CA（可点击桌面软件右上角「一键信任根证书」按钮或执行下方命令）：</p>
+          <p class="muted">访问 <code>http://jxglstu.hfut.edu.cn</code>、<code>http://172.31.243.207</code> 等 HTTP 站点无需证书；若需在浏览器直连 <code>https://one.hfut.edu.cn</code>、<code>https://ehall.hfut.edu.cn</code> 等校内 HTTPS 站点，请信任本机生成的 Root CA（可点击桌面软件右下「一键信任根证书」或执行下方命令）：</p>
           <div class="link-grid" style="margin-bottom:10px;">
             <div class="link-item">
               <div class="link-item-title">下载本地 Root CA 证书 (.crt)</div>
-              <div class="link-item-val" id="l-ca"></div>
+              <div class="link-item-val selectable" id="l-ca"></div>
               <div><a class="btn btn-primary" id="a-ca" href="/ca.crt">下载 ca.crt</a></div>
             </div>
             <div class="link-item">
               <div class="link-item-title">系统 PAC 自动代理 URL（可不装 Clash）</div>
-              <div class="link-item-val" id="l-pac"></div>
-              <div><button class="btn btn-ghost" onclick="copyTextById('l-pac', 'PAC 链接')">复制 PAC 链接</button></div>
+              <div class="link-item-val selectable" id="l-pac"></div>
+              <div><button type="button" class="btn btn-ghost" onclick="copyTextById('l-pac', 'PAC 链接', this)">复制 PAC 链接</button></div>
             </div>
           </div>
           <div class="terminal-box">
             <div class="terminal-head">
-              <div class="mac-dots"><i></i><i></i><i></i><span class="term-lang">macOS / Terminal 信任证书</span></div>
-              <button class="btn btn-ghost" style="padding:4px 10px;font-size:12px" onclick="copyTextById('ca-cmd', '信任证书命令')">复制命令</button>
+              <div class="mac-dots"><i></i><i></i><i></i><span class="term-lang">Terminal 信任证书命令</span></div>
+              <button type="button" class="btn btn-ghost" style="padding:4px 10px;font-size:12px" onclick="copyTextById('ca-cmd', '信任证书命令', this)">复制命令</button>
             </div>
             <pre id="ca-cmd"></pre>
           </div>
@@ -428,23 +480,23 @@
           <div class="link-grid">
             <div class="link-item">
               <div class="link-item-title">Clash Proxy Provider 节点池 URL</div>
-              <div class="link-item-val" id="l-prov"></div>
-              <div><button class="btn btn-ghost" onclick="copyTextById('l-prov', 'Provider URL')">复制</button></div>
+              <div class="link-item-val selectable" id="l-prov"></div>
+              <div><button type="button" class="btn btn-ghost" onclick="copyTextById('l-prov', 'Provider URL', this)">复制</button></div>
             </div>
             <div class="link-item">
               <div class="link-item-title">HTTP / HTTPS 代理地址</div>
-              <div class="link-item-val" id="l-http"></div>
-              <div><button class="btn btn-ghost" onclick="copyTextById('l-http', 'HTTP 代理地址')">复制</button></div>
+              <div class="link-item-val selectable" id="l-http"></div>
+              <div><button type="button" class="btn btn-ghost" onclick="copyTextById('l-http', 'HTTP 代理地址', this)">复制</button></div>
             </div>
             <div class="link-item">
               <div class="link-item-title">SOCKS5 代理地址</div>
-              <div class="link-item-val" id="l-socks"></div>
-              <div><button class="btn btn-ghost" onclick="copyTextById('l-socks', 'SOCKS5 代理地址')">复制</button></div>
+              <div class="link-item-val selectable" id="l-socks"></div>
+              <div><button type="button" class="btn btn-ghost" onclick="copyTextById('l-socks', 'SOCKS5 代理地址', this)">复制</button></div>
             </div>
             <div class="link-item">
               <div class="link-item-title">覆写脚本直链 (.js)</div>
-              <div class="link-item-val" id="l-js"></div>
-              <div><button class="btn btn-ghost" onclick="copyTextById('l-js', '覆写脚本 URL')">复制</button></div>
+              <div class="link-item-val selectable" id="l-js"></div>
+              <div><button type="button" class="btn btn-ghost" onclick="copyTextById('l-js', '覆写脚本 URL', this)">复制</button></div>
             </div>
           </div>
         </div>
@@ -454,7 +506,7 @@
       <div class="spotlight-card col-12">
         <div class="card-header">
           <div class="card-title-left"><span class="step-badge">2</span><h3 class="card-title">实时校园网穿透流量</h3></div>
-          <button class="btn btn-ghost" onclick="refreshStatus()">↻ 刷新状态</button>
+          <button type="button" class="btn btn-ghost" onclick="refreshStatus(true, this)">↻ 刷新状态</button>
         </div>
         <div class="metrics-row">
           <div class="metric-box"><div class="metric-k">总转发请求</div><div class="metric-v" id="m-total">0</div></div>
@@ -465,7 +517,7 @@
         <div style="overflow-x:auto;">
           <table>
             <thead><tr><th>时间</th><th>方法</th><th>校内目标 URL</th><th>状态</th><th>耗时</th><th>大小</th></tr></thead>
-            <tbody id="recent-tbody"><tr><td colspan="6" style="color:var(--text-secondary);">暂无穿网请求（在 FlClash 中启用本订阅后访问校内站点即可看到实时记录）</td></tr></tbody>
+            <tbody id="recent-tbody"><tr><td colspan="6" style="color:var(--text-secondary);">暂无穿网请求（在 FlClash 中启用本订阅或使用 /v1 接口后即可看到实时记录）</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -479,25 +531,55 @@
     const qs = new URLSearchParams(window.location.search);
     const tokenParam = qs.get("token") ? "?token=" + encodeURIComponent(qs.get("token")) : "";
 
+    let lastLinksJson = "";
+    let lastQrSrc = "";
+    let lastOverrideJs = "";
+    let lastCaCmd = "";
+    let lastRecentJson = "";
+    let lastUpstreamSynced = null;
+    let lastAiTargetSynced = null;
+
+    function isNodeSelected(el) {
+      const sel = window.getSelection();
+      return Boolean(sel && !sel.isCollapsed && el && sel.containsNode(el, true));
+    }
+
+    function setTextIfChanged(id, value) {
+      const el = document.getElementById(id);
+      if (!el || el.textContent === value || isNodeSelected(el)) return;
+      el.textContent = value;
+    }
+
     function applyLinks(links) {
-      document.getElementById("sub-url-text").textContent = links.sub_url;
-      document.getElementById("flclash-btn").href = links.flclash_deeplink;
-      document.getElementById("l-sub").textContent = links.sub_url;
-      document.getElementById("l-lan-sub").textContent = links.lan_sub_url || links.sub_url;
-      document.getElementById("lan-sub-hidden").textContent = links.lan_sub_url || links.sub_url;
-      document.getElementById("qr-ip-label").textContent = (links.lan_ip || "127.0.0.1") + ":" + (new URL(links.sub_url).port || "8790");
-      document.getElementById("l-deep").textContent = links.flclash_deeplink;
-      document.getElementById("a-flclash").href = links.flclash_deeplink;
-      document.getElementById("a-clash").href = links.clash_deeplink;
-      document.getElementById("l-ca").textContent = links.ca_url;
-      document.getElementById("a-ca").href = links.ca_url;
-      document.getElementById("l-pac").textContent = links.pac_url;
-      document.getElementById("l-prov").textContent = links.provider_url;
-      document.getElementById("l-http").textContent = links.lan_http_proxy || links.http_proxy;
-      document.getElementById("l-socks").textContent = links.lan_socks5_proxy || links.socks5_proxy;
-      document.getElementById("l-js").textContent = links.override_js_url;
+      const serialized = JSON.stringify(links);
+      if (serialized === lastLinksJson) return;
+      lastLinksJson = serialized;
+
+      setTextIfChanged("sub-url-text", links.sub_url || "");
+      document.getElementById("flclash-btn").href = links.flclash_deeplink || "#";
+      setTextIfChanged("l-sub", links.sub_url || "");
+      setTextIfChanged("l-lan-sub", links.lan_sub_url || links.sub_url || "");
+      setTextIfChanged("lan-sub-hidden", links.lan_sub_url || links.sub_url || "");
+      setTextIfChanged("qr-ip-label", (links.lan_ip || "127.0.0.1") + ":" + (new URL(links.sub_url).port || "8790"));
+      setTextIfChanged("l-deep", links.flclash_deeplink || "");
+      document.getElementById("a-flclash").href = links.flclash_deeplink || "#";
+      document.getElementById("a-clash").href = links.clash_deeplink || "#";
+      setTextIfChanged("l-ca", links.ca_url || "");
+      document.getElementById("a-ca").href = links.ca_url || "/ca.crt";
+      setTextIfChanged("l-pac", links.pac_url || "");
+      setTextIfChanged("l-prov", links.provider_url || "");
+      setTextIfChanged("l-http", links.lan_http_proxy || links.http_proxy || "");
+      setTextIfChanged("l-socks", links.lan_socks5_proxy || links.socks5_proxy || "");
+      setTextIfChanged("l-js", links.override_js_url || "");
+      setTextIfChanged("l-ai-base", links.ai_base_url || "");
+      setTextIfChanged("l-lan-ai-base", links.lan_ai_base_url || links.ai_base_url || "");
+
       const qrTarget = links.lan_sub_url || links.sub_url;
-      document.getElementById("qr-img").src = "/api/qr?text=" + encodeURIComponent(qrTarget);
+      const qrSrc = "/api/qr?text=" + encodeURIComponent(qrTarget);
+      if (qrSrc !== lastQrSrc) {
+        lastQrSrc = qrSrc;
+        document.getElementById("qr-img").src = qrSrc;
+      }
     }
 
     function showToast(msg) {
@@ -508,16 +590,78 @@
       window.__toastTimer = setTimeout(() => el.classList.remove("show"), 2000);
     }
 
-    async function copyTextById(id, label) {
+    function flashBtn(btn, msg) {
+      if (!btn) return;
+      if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+      clearTimeout(btn.__flashTimer);
+      btn.textContent = msg;
+      btn.__flashTimer = setTimeout(() => {
+        btn.textContent = btn.dataset.origLabel;
+      }, 1500);
+    }
+
+    async function copyTextById(id, label, btn) {
       const txt = document.getElementById(id).textContent.trim();
       try {
         await navigator.clipboard.writeText(txt);
-        showToast("已复制 " + label);
       } catch {
         const ta = document.createElement("textarea");
         ta.value = txt; document.body.appendChild(ta); ta.select();
         document.execCommand("copy"); ta.remove();
-        showToast("已复制 " + label);
+      }
+      flashBtn(btn, "✓ 已复制");
+      showToast("已复制 " + label);
+    }
+
+    async function saveBridgeConfig(clearUpstream, btn) {
+      const input = document.getElementById("upstream-sub-input");
+      if (clearUpstream) input.value = "";
+      const upstreamVal = input.value.trim();
+      if (btn) btn.disabled = true;
+      try {
+        const r = await fetch("/api/config" + tokenParam, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ upstream_sub_url: upstreamVal }),
+        });
+        const d = await r.json();
+        if (!r.ok || !d.ok) {
+          showToast(d.error || "保存失败");
+          return;
+        }
+        lastUpstreamSynced = d.upstream_sub_url || "";
+        if (d.links) applyLinks(d.links);
+        flashBtn(btn, upstreamVal ? "✓ 已融合" : "✓ 已恢复");
+        showToast(upstreamVal ? "已启用机场融合：重新点击「一键导入 FlClash」即可内外网同时通" : "已恢复独立校园网订阅");
+      } catch (e) {
+        showToast("保存失败: " + e);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function saveAiTarget(btn) {
+      const input = document.getElementById("ai-target-input");
+      const val = input.value.trim() || "http://172.31.243.207";
+      if (btn) btn.disabled = true;
+      try {
+        const r = await fetch("/api/config" + tokenParam, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ai_target_url: val }),
+        });
+        const d = await r.json();
+        if (!r.ok || !d.ok) {
+          showToast(d.error || "保存失败");
+          return;
+        }
+        lastAiTargetSynced = d.ai_target_url || val;
+        flashBtn(btn, "✓ 已保存");
+        showToast("已更新 AI 直连上游目标: " + lastAiTargetSynced);
+      } catch (e) {
+        showToast("保存失败: " + e);
+      } finally {
+        if (btn) btn.disabled = false;
       }
     }
 
@@ -527,58 +671,85 @@
       return b + " B";
     }
 
-    async function refreshStatus() {
+    async function refreshStatus(manual, btn) {
+      if (manual && btn) flashBtn(btn, "✓ 已刷新");
       try {
         const r = await fetch("/api/status" + tokenParam);
         const d = await r.json();
         if (!d.ok) return;
         applyLinks(d.links);
-        document.getElementById("override-code").textContent = d.override_js;
-        document.getElementById("ca-cmd").textContent = d.ca_cmd;
+
+        if (d.override_js && d.override_js !== lastOverrideJs && !isNodeSelected(document.getElementById("override-code"))) {
+          lastOverrideJs = d.override_js;
+          document.getElementById("override-code").textContent = d.override_js;
+        }
+        if (d.ca_cmd && d.ca_cmd !== lastCaCmd && !isNodeSelected(document.getElementById("ca-cmd"))) {
+          lastCaCmd = d.ca_cmd;
+          document.getElementById("ca-cmd").textContent = d.ca_cmd;
+        }
+
+        const upInput = document.getElementById("upstream-sub-input");
+        if (document.activeElement !== upInput && lastUpstreamSynced !== (d.upstream_sub_url || "")) {
+          lastUpstreamSynced = d.upstream_sub_url || "";
+          upInput.value = lastUpstreamSynced;
+        }
+        const aiInput = document.getElementById("ai-target-input");
+        if (document.activeElement !== aiInput && lastAiTargetSynced !== (d.ai_target_url || "http://172.31.243.207")) {
+          lastAiTargetSynced = d.ai_target_url || "http://172.31.243.207";
+          aiInput.value = lastAiTargetSynced;
+        }
 
         const cPill = document.getElementById("cookie-pill");
         const cTxt = document.getElementById("cookie-text");
         if (d.has_cookie) {
           cPill.classList.remove("warn");
-          cTxt.textContent = "Cookie 已就绪 (" + (d.last_refresh || "已登录") + ")";
+          setTextIfChanged("cookie-text", "Cookie 已就绪 (" + (d.last_refresh || "已登录") + ")");
         } else {
           cPill.classList.add("warn");
-          cTxt.textContent = "未登录 WebVPN（请先在桌面端登录）";
+          setTextIfChanged("cookie-text", "未登录 WebVPN（请先在桌面端登录）");
         }
 
         const caPill = document.getElementById("ca-pill");
-        const caTxt = document.getElementById("ca-text");
         if (d.ca_trusted) {
           caPill.classList.remove("warn");
-          caTxt.textContent = "HTTPS 根证书已信任";
+          setTextIfChanged("ca-text", "HTTPS 根证书已信任");
         } else {
           caPill.classList.add("warn");
-          caTxt.textContent = "未信任 HTTPS 证书（仅 HTTP 可用）";
+          setTextIfChanged("ca-text", "未信任 HTTPS 证书（仅 HTTP 可用）");
         }
 
-        document.getElementById("m-total").textContent = d.stats.total_requests;
-        document.getElementById("m-ok").textContent = d.stats.ok_requests;
-        document.getElementById("m-bytes").textContent = fmtBytes(d.stats.bytes_proxied || 0);
-        document.getElementById("m-ip").textContent = d.webvpn_ip || "-";
+        setTextIfChanged("m-total", String(d.stats.total_requests));
+        setTextIfChanged("m-ok", String(d.stats.ok_requests));
+        setTextIfChanged("m-bytes", fmtBytes(d.stats.bytes_proxied || 0));
+        setTextIfChanged("m-ip", d.webvpn_ip || "-");
 
-        const tbody = document.getElementById("recent-tbody");
-        if (d.recent && d.recent.length > 0) {
-          tbody.innerHTML = d.recent.map((row) => `
-            <tr>
-              <td>${row.time}</td>
-              <td><code>${row.method}</code></td>
-              <td style="max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${row.url}">${row.url}</td>
-              <td class="${row.status < 400 ? "badge-ok" : "badge-err"}">${row.status}</td>
-              <td>${row.ms} ms</td>
-              <td>${fmtBytes(row.bytes)}</td>
-            </tr>
-          `).join("");
+        const recentJson = JSON.stringify(d.recent || []);
+        if (recentJson !== lastRecentJson) {
+          lastRecentJson = recentJson;
+          const tbody = document.getElementById("recent-tbody");
+          if (d.recent && d.recent.length > 0 && !isNodeSelected(tbody)) {
+            tbody.innerHTML = d.recent.map((row) => `
+              <tr>
+                <td>${row.time}</td>
+                <td><code>${row.method}</code></td>
+                <td style="max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${row.url}">${row.url}</td>
+                <td class="${row.status < 400 ? "badge-ok" : "badge-err"}">${row.status}</td>
+                <td>${row.ms} ms</td>
+                <td>${fmtBytes(row.bytes)}</td>
+              </tr>
+            `).join("");
+          }
         }
       } catch {}
     }
 
-    async function runProbe() {
+    async function runProbe(btn) {
       const box = document.getElementById("probe-box");
+      if (btn) {
+        if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "⏳ 测速中...";
+      }
       box.style.display = "block";
       box.textContent = "正在通过当前 Cookie 测试 WebVPN 网关直连校内入口...";
       try {
@@ -587,6 +758,11 @@
         box.textContent = d.ok ? ("✅ " + d.message) : ("❌ " + (d.error || d.message));
       } catch (e) {
         box.textContent = "❌ 测速失败: " + e;
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = btn.dataset.origLabel;
+        }
       }
     }
 
@@ -629,12 +805,25 @@
       });
     });
 
+    document.addEventListener("click", (e) => {
+      const target = e.target;
+      if (target && target.classList && target.classList.contains("selectable")) {
+        const sel = window.getSelection();
+        if (sel && sel.isCollapsed) {
+          const range = document.createRange();
+          range.selectNodeContents(target);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      }
+    });
+
     const savedTheme = localStorage.getItem("hfut_clash_theme");
     if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
     applyLinks(INITIAL_LINKS);
     initTabs();
-    refreshStatus();
-    setInterval(refreshStatus, 5000);
+    refreshStatus(false);
+    setInterval(() => refreshStatus(false), 5000);
   </script>
 </body>
 </html>

@@ -1,10 +1,10 @@
 <div align="center">
   <img src="assets/app.png" width="112" height="112" alt="HFUT WebVPN Clash Logo" />
   <h1>HFUT WebVPN Clash</h1>
-  <p><strong>Turn your HFUT WebVPN cookie into one-click FlClash / Clash Meta / Shadowrocket subscriptions for seamless off-campus intranet access</strong></p>
+  <p><strong>Turn your HFUT WebVPN cookie into one-click FlClash / Clash Meta / Shadowrocket subscriptions across Windows, macOS, and Linux</strong></p>
   <p>
     <a href="README.md">简体中文</a> · <a href="README_EN.md">English</a> ·
-    <a href="https://github.com/xiaozhangwangxue/hfut-webvpn-clash/releases">Releases</a>
+    <a href="https://github.com/xiaozhangwangxue/hfut-webvpn-clash/releases">Releases (Win / Mac / Linux)</a>
   </p>
 </div>
 
@@ -12,13 +12,21 @@
 
 ## Overview
 
-**HFUT WebVPN Clash** authenticates with Hefei University of Technology CAS using pure HTTP + lightweight 13 MB ONNX CAPTCHA recognition (zero browser automation), auto-renews your WebVPN session ticket daily, and exposes a single-port (`8790`) local gateway + subscription server:
+**HFUT WebVPN Clash** authenticates with Hefei University of Technology CAS using pure HTTP + lightweight 13 MB ONNX CAPTCHA recognition (zero browser automation), auto-renews your WebVPN session ticket daily at `08:00`, and exposes a single-port (`8790`) local gateway + subscription server:
 
-* **One-Click FlClash / Clash Meta Import**: Generates `http://127.0.0.1:8790/sub/clash.yaml`, `flclash://install-config?...`, `clash://install-config?...`, QR codes, Proxy Provider YAML, PAC scripts, and a **FlClash Coexist Override JS** so you keep your existing proxy nodes while transparently routing `*.hfut.edu.cn`, `172.31.0.0/16`, `210.45.240.0/20`, `121.251.16.0/20`, and library journals via WebVPN.
-* **Single-Port HTTP / CONNECT TLS MITM / SOCKS5 / WebSocket Multiplexer**: Handles both Clash System Proxy and TUN mode (`CONNECT host:80` plain HTTP and `CONNECT host:443` TLS), strips WebVPN injected scripts, and restores `Location` redirects and `Set-Cookie` domains back to the original campus hostnames.
-* **Local Root CA Trust**: Generates `HFUT WebVPN Clash Root CA` locally and provides one-click macOS System Keychain trust for seamless `https://` campus portal access.
+* **Airport Coexistence Fusion**: Paste any existing Clash subscription URL to automatically merge your overseas proxies with campus routes (`*.hfut.edu.cn`, `172.31.0.0/16`, `210.45.240.0/20`, `121.251.16.0/20`, `222.195.0.0/18`) into a single unified profile—no manual profile switching or timeouts on `172.31.*`.
+* **Local AI Reverse Proxy (`/v1`)**: Exposes `http://127.0.0.1:8790/v1` forwarding directly to `http://172.31.243.207/v1` (customizable) so Node.js / Undici AI clients (Antigravity, OpenClaw, Cherry Studio, Cursor) work cleanly without OS proxy bypass or TUN configuration.
+* **Single-Port HTTP / CONNECT TLS MITM / SOCKS5 / WebSocket Multiplexer**: Handles Clash System Proxy and TUN mode (`CONNECT host:80` plain HTTP and `CONNECT host:443` TLS), strips WebVPN injected scripts (`vpn_eval`, `vpn_rewrite_js`), and restores redirects/cookies back to original campus hosts.
+* **Cross-Platform Desktop & CLI**: Prebuilt portable packages for **Windows (`x64`)**, **macOS (`arm64`)**, and **Linux (`x86_64`)** plus headless `cli.py`.
 
-## Quick Start (macOS)
+## Downloads (Releases)
+
+Download the archive for your OS from [**Releases**](https://github.com/xiaozhangwangxue/hfut-webvpn-clash/releases):
+- **Windows (`x64`)**: `HFUT-WebVPN-Clash-Windows-x64.zip` — unzip and launch `HFUT-WebVPN-Clash.exe`
+- **macOS (`Apple Silicon`)**: `HFUT-WebVPN-Clash-macOS-arm64.dmg` — drag `HFUT-WebVPN-Clash.app` to Applications (`xattr -cr /Applications/HFUT-WebVPN-Clash.app` if Gatekeeper prompts)
+- **Linux (`x86_64`)**: `HFUT-WebVPN-Clash-Linux-x86_64.tar.gz` — extract and run `./HFUT-WebVPN-Clash/HFUT-WebVPN-Clash`
+
+## Run from Source & CLI
 
 ```bash
 git clone https://github.com/xiaozhangwangxue/hfut-webvpn-clash.git
@@ -28,21 +36,20 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Or run headlessly via CLI:
+Headless CLI:
 
 ```bash
 python cli.py login
 python cli.py trust-ca
 python cli.py serve
+python cli.py links
 ```
 
-## Testing & Packaging
+## Testing & Building
 
 ```bash
 python3 -m unittest discover -s tests -v
-pyinstaller --noconfirm build_macos.spec
-codesign --force --deep --sign - dist/HFUT-WebVPN-Clash.app
-./dist/HFUT-WebVPN-Clash.app/Contents/MacOS/HFUT-WebVPN-Clash --smoke-test
+pyinstaller --noconfirm build_macos.spec   # or build_windows.spec / build_linux.spec
 ```
 
 ## License

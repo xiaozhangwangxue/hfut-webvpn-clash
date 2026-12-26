@@ -57,6 +57,7 @@ class HFUTClashBridgeApp:
         self.certs_dir = self.data_dir / "certs"
         self.console_html = get_resource_path("console.html")
 
+        self._need_cookie_upgrade = False
         self.config = self._load_config()
         self.cert_manager = CertManager(self.certs_dir)
         self._cookie_lock = threading.Lock()
@@ -79,13 +80,15 @@ class HFUTClashBridgeApp:
 
         self.root = tk.Tk()
         self.root.title(APP_TITLE)
-        self.root.geometry("640x710")
-        self.root.minsize(580, 640)
+        self.root.geometry("740x800")
+        self.root.minsize(660, 700)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close_window)
         self._apply_window_icon()
         self._setup_macos_integration()
 
         self._build_ui()
+        # 后台预热局域网 IP，避免主线程首帧卡顿
+        threading.Thread(target=get_lan_ip, daemon=True).start()
         self._start_bridge_loop()
         self._start_scheduler()
         self._init_tray()
@@ -96,18 +99,31 @@ class HFUTClashBridgeApp:
 
         if self.config.get("username") and self.config.get("password_enc"):
             last_ts = float(self.config.get("last_refresh_ts") or 0)
-            if not self._read_cookie() or (time.time() - last_ts > 18 * 3600):
+            if not self._read_cookie() or self._need_cookie_upgrade or (time.time() - last_ts > 18 * 3600):
                 self.root.after(800, lambda: self.trigger_login_async(open_console=False))
 
     def _load_config(self) -> dict:
         if self.config_file.exists():
             try:
                 cfg = json.loads(self.config_file.read_text(encoding="utf-8"))
+                changed = False
                 if cfg.get("config_ver", 1) < 2:
                     cfg["allow_lan"] = True
-                    cfg["config_ver"] = 2
-                    if not cfg.get("auth_token"):
-                        cfg["auth_token"] = secrets.token_urlsafe(12)
+                    changed = True
+                if cfg.get("config_ver", 1) < 3:
+                    cfg["config_ver"] = 3
+                    self._need_cookie_upgrade = True
+                    changed = True
+                if "upstream_sub_url" not in cfg:
+                    cfg["upstream_sub_url"] = ""
+                    changed = True
+                if "ai_target_url" not in cfg:
+                    cfg["ai_target_url"] = "http://172.31.243.207"
+                    changed = True
+                if not cfg.get("auth_token"):
+                    cfg["auth_token"] = secrets.token_urlsafe(12)
+                    changed = True
+                if changed:
                     self.config_file.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
                 return cfg
             except Exception:
@@ -117,9 +133,11 @@ class HFUTClashBridgeApp:
             "password_enc": "",
             "port": DEFAULT_PORT,
             "allow_lan": True,
-            "config_ver": 2,
+            "config_ver": 3,
             "include_academic": True,
             "auto_refresh": True,
+            "upstream_sub_url": "",
+            "ai_target_url": "http://172.31.243.207",
             "auth_token": secrets.token_urlsafe(12),
             "last_refresh_ts": 0,
             "last_refresh_date": "",
@@ -148,6 +166,55 @@ class HFUTClashBridgeApp:
                 except Exception:
                     pass
 
+    def _bind_responsive_entry(self, entry: ttk.Entry, readonly_select: bool = False) -> None:
+        """确保跨平台窗口回焦与第一次点击即立刻响应光标和全选快捷键。"""
+
+        def _on_click(_event):
+            if self.root.focus_displayof() is None:
+                self.root.focus_force()
+            entry.focus_set()
+            if readonly_select:
+                self.root.after(10, lambda: entry.selection_range(0, tk.END))
+
+        def _select_all(_event):
+            entry.selection_range(0, tk.END)
+            entry.icursor(tk.END)
+            return "break"
+
+        entry.bind("<Button-1>", _on_click, add="+")
+        entry.bind("<Command-a>", _select_all)
+        entry.bind("<Control-a>", _select_all)
+
+    def _flash_button(self, btn: ttk.Button | None, flash_text: str = "✅ 已复制") -> None:
+        if btn is None:
+            return
+        if not hasattr(self, "_btn_orig_texts"):
+            self._btn_orig_texts: dict[int, str] = {}
+            self._btn_timers: dict[int, str] = {}
+        key = id(btn)
+        if key not in self._btn_orig_texts:
+            self._btn_orig_texts[key] = str(btn.cget("text"))
+        orig = self._btn_orig_texts[key]
+        prev_after = self._btn_timers.get(key)
+        if prev_after:
+            try:
+                self.root.after_cancel(prev_after)
+            except Exception:
+                pass
+        btn.configure(text=flash_text)
+
+        def _restore():
+            self._btn_timers.pop(key, None)
+            try:
+                btn.configure(text=orig)
+            except Exception:
+                pass
+
+        self._btn_timers[key] = self.root.after(1500, _restore)
+
+    def _open_url_async(self, url: str) -> None:
+        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+
     def _build_ui(self) -> None:
         style = ttk.Style()
         try:
@@ -163,11 +230,15 @@ class HFUTClashBridgeApp:
         ui_font = "PingFang SC" if sys.platform == "darwin" else ("Microsoft YaHei UI" if sys.platform == "win32" else "Sans")
         mono_font = "Menlo" if sys.platform == "darwin" else ("Consolas" if sys.platform == "win32" else "Monospace")
 
-        main = ttk.Frame(self.root, padding=18)
+        style.configure("TButton", padding=(10, 6))
+        style.configure("TEntry", padding=(6, 4))
+        style.configure("TLabelframe", padding=10)
+
+        main = ttk.Frame(self.root, padding=16)
         main.pack(fill=tk.BOTH, expand=True)
 
         header_row = ttk.Frame(main)
-        header_row.pack(fill=tk.X, pady=(0, 12))
+        header_row.pack(fill=tk.X, pady=(0, 10))
         png_path = get_resource_path("assets/app.png")
         if png_path.exists():
             try:
@@ -185,18 +256,21 @@ class HFUTClashBridgeApp:
         ttk.Label(title_col, text="HFUT WebVPN Clash · 校园内网直连助手", font=(ui_font, 15, "bold")).pack(anchor=tk.W)
         ttk.Label(
             title_col,
-            text="自动获取 Cookie · 一键导入 FlClash · 校内 HTTP/HTTPS 透明直连",
+            text="自动获取 Cookie · 一键融合现有机场订阅 · 支持本地 AI /v1 免 TUN 直连",
             foreground="#64748b",
             font=(ui_font, 10),
         ).pack(anchor=tk.W, pady=(2, 0))
 
         # 1. CAS 表单
-        form = ttk.LabelFrame(main, text="合工大统一身份认证 (CAS) 凭据", padding=12)
-        form.pack(fill=tk.X, pady=(0, 10))
+        form = ttk.LabelFrame(main, text="合工大统一身份认证 (CAS) 凭据", padding=10)
+        form.pack(fill=tk.X, pady=(0, 8))
 
         ttk.Label(form, text="学号：").grid(row=0, column=0, sticky=tk.W, pady=4)
         self.var_user = tk.StringVar(value=self.config.get("username", ""))
-        ttk.Entry(form, textvariable=self.var_user, width=32).grid(row=0, column=1, sticky=tk.EW, padx=(8, 0), pady=4)
+        self.entry_user = ttk.Entry(form, textvariable=self.var_user, width=32)
+        self.entry_user.grid(row=0, column=1, sticky=tk.EW, padx=(8, 0), pady=4)
+        self.entry_user.bind("<Return>", lambda _e: self.entry_pass.focus_set())
+        self._bind_responsive_entry(self.entry_user)
 
         ttk.Label(form, text="密码：").grid(row=1, column=0, sticky=tk.W, pady=4)
         saved_pwd = unprotect_secret(self.config.get("password_enc", ""))
@@ -204,6 +278,7 @@ class HFUTClashBridgeApp:
         self.entry_pass = ttk.Entry(form, textvariable=self.var_pass, show="*", width=32)
         self.entry_pass.grid(row=1, column=1, sticky=tk.EW, padx=(8, 0), pady=4)
         self.entry_pass.bind("<Return>", lambda _e: self.on_login_click())
+        self._bind_responsive_entry(self.entry_pass)
 
         self.var_show_pwd = tk.BooleanVar(value=False)
         ttk.Checkbutton(
@@ -211,23 +286,25 @@ class HFUTClashBridgeApp:
             text="显示密码",
             variable=self.var_show_pwd,
             command=lambda: self.entry_pass.configure(show="" if self.var_show_pwd.get() else "*"),
-        ).grid(row=1, column=2, padx=(8, 0))
+        ).grid(row=1, column=2, padx=(10, 0))
         form.columnconfigure(1, weight=1)
 
-        # 2. 网关与 FlClash 选项
-        opts = ttk.LabelFrame(main, text="本地网关与订阅配置", padding=12)
-        opts.pack(fill=tk.X, pady=(0, 10))
+        # 2. 网关、机场融合与选项
+        opts = ttk.LabelFrame(main, text="本地网关、机场融合与运行选项", padding=10)
+        opts.pack(fill=tk.X, pady=(0, 8))
 
         port_row = ttk.Frame(opts)
         port_row.pack(fill=tk.X, pady=(0, 6))
         ttk.Label(port_row, text="网关端口：").pack(side=tk.LEFT)
         self.var_port = tk.StringVar(value=str(self.config.get("port", DEFAULT_PORT)))
-        ttk.Entry(port_row, textvariable=self.var_port, width=8).pack(side=tk.LEFT, padx=(4, 14))
+        self.entry_port = ttk.Entry(port_row, textvariable=self.var_port, width=7)
+        self.entry_port.pack(side=tk.LEFT, padx=(4, 14))
+        self._bind_responsive_entry(self.entry_port)
 
         self.var_lan = tk.BooleanVar(value=bool(self.config.get("allow_lan", True)))
         ttk.Checkbutton(
             port_row,
-            text="允许局域网设备导入 (0.0.0.0)",
+            text="允许局域网导入 (0.0.0.0)",
             variable=self.var_lan,
             command=self._on_network_option_changed,
         ).pack(side=tk.LEFT, padx=(0, 14))
@@ -241,11 +318,11 @@ class HFUTClashBridgeApp:
         ).pack(side=tk.LEFT)
 
         chk_row = ttk.Frame(opts)
-        chk_row.pack(fill=tk.X)
+        chk_row.pack(fill=tk.X, pady=(0, 6))
         self.var_daily = tk.BooleanVar(value=bool(self.config.get("auto_refresh", True)))
         ttk.Checkbutton(
             chk_row,
-            text="每天凌晨 03:00 自动续期 Cookie",
+            text="每天早上 08:00 自动续期 Cookie",
             variable=self.var_daily,
             command=self._save_options_only,
         ).pack(side=tk.LEFT, padx=(0, 16))
@@ -258,35 +335,60 @@ class HFUTClashBridgeApp:
             command=self._on_autostart_toggle,
         ).pack(side=tk.LEFT)
 
+        up_row = ttk.Frame(opts)
+        up_row.pack(fill=tk.X)
+        ttk.Label(up_row, text="融合原机场订阅(可选)：").pack(side=tk.LEFT)
+        self.var_upstream = tk.StringVar(value=self.config.get("upstream_sub_url", ""))
+        self.entry_upstream = ttk.Entry(up_row, textvariable=self.var_upstream)
+        self.entry_upstream.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 8))
+        self.entry_upstream.bind("<Return>", lambda _e: self.on_apply_upstream_click())
+        self._bind_responsive_entry(self.entry_upstream)
+        self.btn_save_upstream = ttk.Button(up_row, text="应用融合", command=self.on_apply_upstream_click)
+        self.btn_save_upstream.pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(up_row, text="清空", command=self.on_clear_upstream_click).pack(side=tk.LEFT)
+
         # 3. 核心操作按钮
         btns = ttk.Frame(main)
-        btns.pack(fill=tk.X, pady=(0, 10))
+        btns.pack(fill=tk.X, pady=(0, 8))
 
         self.btn_login = ttk.Button(btns, text="登录并生成 FlClash 链接", command=self.on_login_click)
         self.btn_login.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
 
-        ttk.Button(btns, text="一键导入 FlClash", command=self.import_into_flclash).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(btns, text="手动粘贴 Cookie", command=self.on_manual_cookie_click).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(btns, text="Web 控制台", command=self.open_console).pack(side=tk.LEFT)
+        self.btn_import = ttk.Button(btns, text="一键导入 FlClash", command=self.import_into_flclash)
+        self.btn_import.pack(side=tk.LEFT, padx=(0, 6))
+        self.btn_cookie = ttk.Button(btns, text="手动粘贴 Cookie", command=self.on_manual_cookie_click)
+        self.btn_cookie.pack(side=tk.LEFT, padx=(0, 6))
+        self.btn_console = ttk.Button(btns, text="打开 Web 控制台", command=self.open_console)
+        self.btn_console.pack(side=tk.LEFT)
 
-        # 4. 订阅链接与 HTTPS 根证书卡片
-        link_box = ttk.LabelFrame(main, text="FlClash / Clash 订阅链接与 HTTPS 根证书", padding=10)
-        link_box.pack(fill=tk.X, pady=(0, 10))
+        # 4. 订阅链接、AI 直连与 HTTPS 根证书卡片
+        link_box = ttk.LabelFrame(main, text="FlClash 订阅 · AI 客户端直连 (/v1) · HTTPS 根证书", padding=10)
+        link_box.pack(fill=tk.X, pady=(0, 8))
 
         self.var_status = tk.StringVar(value="正在启动校园网桥接服务...")
         ttk.Label(link_box, textvariable=self.var_status, foreground="#0f766e", font=(ui_font, 11, "bold")).pack(
             anchor=tk.W
         )
 
-        sub_row = ttk.Frame(link_box)
-        sub_row.pack(fill=tk.X, pady=(6, 0))
-        self.var_sub_url = tk.StringVar(value=self._current_links()["lan_sub_url"] if self.config.get("allow_lan", True) else self._current_links()["sub_url"])
-        ttk.Entry(sub_row, textvariable=self.var_sub_url, state="readonly").pack(
-            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8)
-        )
-        ttk.Button(sub_row, text="复制本机订阅", command=self.copy_sub_url).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(sub_row, text="复制局域网订阅", command=self.copy_lan_sub_url).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(sub_row, text="复制共存覆写脚本", command=self.copy_override_js).pack(side=tk.LEFT)
+        sub_entry_row = ttk.Frame(link_box)
+        sub_entry_row.pack(fill=tk.X, pady=(6, 0))
+        ttk.Label(sub_entry_row, text="订阅：", font=(ui_font, 9)).pack(side=tk.LEFT)
+        init_sub = f"http://127.0.0.1:{self._current_port()}/sub/clash.yaml"
+        self.var_sub_url = tk.StringVar(value=init_sub)
+        self.entry_sub_url = ttk.Entry(sub_entry_row, textvariable=self.var_sub_url, state="readonly")
+        self.entry_sub_url.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
+        self._bind_responsive_entry(self.entry_sub_url, readonly_select=True)
+
+        copy_row = ttk.Frame(link_box)
+        copy_row.pack(fill=tk.X, pady=(6, 0))
+        self.btn_copy_sub = ttk.Button(copy_row, text="复制本机订阅", command=self.copy_sub_url)
+        self.btn_copy_sub.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        self.btn_copy_lan = ttk.Button(copy_row, text="复制局域网订阅", command=self.copy_lan_sub_url)
+        self.btn_copy_lan.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        self.btn_copy_js = ttk.Button(copy_row, text="复制共存覆写脚本", command=self.copy_override_js)
+        self.btn_copy_js.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        self.btn_copy_ai = ttk.Button(copy_row, text="复制 AI 接口 (/v1)", command=self.copy_ai_base_url)
+        self.btn_copy_ai.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         ca_row = ttk.Frame(link_box)
         ca_row.pack(fill=tk.X, pady=(8, 0))
@@ -300,7 +402,7 @@ class HFUTClashBridgeApp:
         log_box.pack(fill=tk.BOTH, expand=True)
         self.log_text = scrolledtext.ScrolledText(
             log_box,
-            height=9,
+            height=8,
             state=tk.DISABLED,
             font=(mono_font, 10),
             bg="#0f172a",
@@ -359,15 +461,20 @@ class HFUTClashBridgeApp:
             pass
 
     def _update_status(self, text: str) -> None:
-        def _set():
-            self.var_status.set(text)
+        def _compute_and_set():
             links = self._current_links()
-            self.var_sub_url.set(links["lan_sub_url"] if self.var_lan.get() else links["sub_url"])
+            sub_val = links["lan_sub_url"] if self.var_lan.get() else links["sub_url"]
 
-        try:
-            self.root.after(0, _set)
-        except Exception:
-            pass
+            def _set():
+                self.var_status.set(text)
+                self.var_sub_url.set(sub_val)
+
+            try:
+                self.root.after(0, _set)
+            except Exception:
+                pass
+
+        threading.Thread(target=_compute_and_set, daemon=True).start()
 
     def _refresh_ca_label(self) -> None:
         def _check():
@@ -393,9 +500,44 @@ class HFUTClashBridgeApp:
         self.config["allow_lan"] = bool(self.var_lan.get())
         self.config["include_academic"] = bool(self.var_academic.get())
         self.config["auto_refresh"] = bool(self.var_daily.get())
+        if hasattr(self, "var_upstream"):
+            self.config["upstream_sub_url"] = self.var_upstream.get().strip()
         if self.config["allow_lan"] and not self.config.get("auth_token"):
             self.config["auth_token"] = secrets.token_urlsafe(12)
         self._save_config()
+
+    def _on_prefs_from_web(self, prefs: dict) -> None:
+        changed = False
+        if "upstream_sub_url" in prefs:
+            val = str(prefs["upstream_sub_url"] or "").strip()
+            self.config["upstream_sub_url"] = val
+            changed = True
+            if hasattr(self, "var_upstream"):
+                self.root.after(0, lambda v=val: self.var_upstream.set(v))
+        if "ai_target_url" in prefs:
+            self.config["ai_target_url"] = str(prefs["ai_target_url"] or "http://172.31.243.207").strip()
+            changed = True
+        if changed:
+            self._save_config()
+
+    def on_apply_upstream_click(self) -> None:
+        url = self.var_upstream.get().strip()
+        if url and not url.startswith(("http://", "https://")):
+            messagebox.showwarning(APP_TITLE, "机场订阅链接必须以 http:// 或 https:// 开头。")
+            return
+        self.config["upstream_sub_url"] = url
+        self._save_config()
+        if self._server:
+            self._server.upstream_sub_url = url
+            self._server._upstream_cache = ("", 0.0, "")
+        self._flash_button(self.btn_save_upstream, "✅ 已应用")
+        self.log(
+            f"已开启机场订阅融合（外网机场 + HFUT 内网同步生效）：{url}" if url else "已清空机场订阅融合，恢复纯校园网订阅。"
+        )
+
+    def on_clear_upstream_click(self) -> None:
+        self.var_upstream.set("")
+        self.on_apply_upstream_click()
 
     def _on_autostart_toggle(self) -> None:
         try:
@@ -467,6 +609,9 @@ class HFUTClashBridgeApp:
             auth_token=tok,
             get_status_cb=self._get_web_status,
             lan_ip_cb=get_lan_ip,
+            upstream_sub_url=self.config.get("upstream_sub_url", ""),
+            ai_target_url=self.config.get("ai_target_url", "http://172.31.243.207"),
+            save_prefs_cb=self._on_prefs_from_web,
         )
         host = "0.0.0.0" if allow_lan else "127.0.0.1"
         port = int(self.config.get("port", DEFAULT_PORT))
@@ -501,13 +646,18 @@ class HFUTClashBridgeApp:
     def _refresh_status_label(self) -> None:
         has_cookie = bool(self._read_cookie())
         port = self._current_port()
-        lan_tip = f" · 局域网 {get_lan_ip()}:{port}" if self.config.get("allow_lan", True) else ""
-        if has_cookie:
-            last_ts = float(self.config.get("last_refresh_ts") or 0)
-            t_str = datetime.datetime.fromtimestamp(last_ts).strftime("%m-%d %H:%M") if last_ts else "刚刚"
-            self._update_status(f"运行中（Cookie 就绪，最近刷新 {t_str}）· 本机 {port}{lan_tip}")
-        else:
-            self._update_status(f"网关待命（请先登录获取 WebVPN Cookie）· 本机 {port}{lan_tip}")
+        allow_lan = bool(self.config.get("allow_lan", True))
+        last_ts = float(self.config.get("last_refresh_ts") or 0)
+
+        def _worker():
+            lan_tip = f" · 局域网 {get_lan_ip()}:{port}" if allow_lan else ""
+            if has_cookie:
+                t_str = datetime.datetime.fromtimestamp(last_ts).strftime("%m-%d %H:%M") if last_ts else "刚刚"
+                self._update_status(f"运行中（Cookie 就绪，最近刷新 {t_str}）· 本机 {port}{lan_tip}")
+            else:
+                self._update_status(f"网关待命（请先登录获取 WebVPN Cookie）· 本机 {port}{lan_tip}")
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def on_trust_ca_click(self) -> None:
         def _worker():
@@ -523,7 +673,7 @@ class HFUTClashBridgeApp:
         threading.Thread(target=_worker, daemon=True).start()
 
     def on_manual_cookie_click(self) -> None:
-        webbrowser.open(SERVICE_URL)
+        self._open_url_async(SERVICE_URL)
         val = simpledialog.askstring(
             APP_TITLE,
             "已在浏览器打开 WebVPN 登录页。\n请登录后复制 wengine_vpn_ticketwebvpn_hfut_edu_cn 的值粘贴到此处：",
@@ -554,6 +704,8 @@ class HFUTClashBridgeApp:
         self.config["allow_lan"] = bool(self.var_lan.get())
         self.config["include_academic"] = bool(self.var_academic.get())
         self.config["auto_refresh"] = bool(self.var_daily.get())
+        if hasattr(self, "var_upstream"):
+            self.config["upstream_sub_url"] = self.var_upstream.get().strip()
         self._save_config()
 
         self.trigger_login_async(headed=headed, open_console=True)
@@ -594,7 +746,8 @@ class HFUTClashBridgeApp:
     def import_into_flclash(self) -> None:
         links = self._current_links()
         try:
-            webbrowser.open(links["flclash_deeplink"])
+            self._open_url_async(links["flclash_deeplink"])
+            self._flash_button(getattr(self, "btn_import", None), "🚀 已唤起 FlClash")
             self.log(f"已调用 FlClash 导入配置：{links['flclash_deeplink']}")
         except Exception as e:
             self.copy_sub_url()
@@ -604,7 +757,8 @@ class HFUTClashBridgeApp:
         port = self._current_port()
         url = f"http://127.0.0.1:{port}/"
         try:
-            webbrowser.open(url)
+            self._open_url_async(url)
+            self._flash_button(getattr(self, "btn_console", None), "🌐 已打开浏览器")
             self.log(f"已在浏览器打开交互控制台与二维码导入向导: {url}")
         except Exception as e:
             self.log(f"打开控制台失败: {e}")
@@ -613,12 +767,14 @@ class HFUTClashBridgeApp:
         sub_url = self._current_links()["sub_url"]
         self.root.clipboard_clear()
         self.root.clipboard_append(sub_url)
+        self._flash_button(getattr(self, "btn_copy_sub", None), "✅ 已复制")
         self.log(f"已复制本机 FlClash 订阅链接: {sub_url}")
 
     def copy_lan_sub_url(self) -> None:
         lan_url = self._current_links()["lan_sub_url"]
         self.root.clipboard_clear()
         self.root.clipboard_append(lan_url)
+        self._flash_button(getattr(self, "btn_copy_lan", None), "✅ 已复制")
         self.log(f"已复制局域网分享/扫码订阅链接: {lan_url}")
 
     def copy_override_js(self) -> None:
@@ -627,7 +783,15 @@ class HFUTClashBridgeApp:
         )
         self.root.clipboard_clear()
         self.root.clipboard_append(js_txt)
+        self._flash_button(getattr(self, "btn_copy_js", None), "✅ 已复制")
         self.log("已复制 FlClash 共存全局覆写 Script（可直接粘贴到 FlClash 覆写脚本中保留原机场节点）。")
+
+    def copy_ai_base_url(self) -> None:
+        ai_url = self._current_links()["ai_base_url"]
+        self.root.clipboard_clear()
+        self.root.clipboard_append(ai_url)
+        self._flash_button(getattr(self, "btn_copy_ai", None), "✅ 已复制")
+        self.log(f"已复制本地 AI 直连 Base URL（免 FlClash TUN 穿透 172.31.243.207/v1）: {ai_url}")
 
     def _start_scheduler(self) -> None:
         def _loop():
@@ -645,7 +809,7 @@ class HFUTClashBridgeApp:
                 last_ts = float(self.config.get("last_refresh_ts") or 0)
                 if last_ts <= 0:
                     continue
-                due_daily = now.hour == 3 and last_date != today
+                due_daily = now.hour == 8 and last_date != today
                 due_stale = (now_ts - last_ts) >= 22 * 3600
                 if due_daily or due_stale:
                     self._last_auto_attempt_ts = now_ts
@@ -765,12 +929,13 @@ def main() -> None:
 
         try:
             import tkinter  # noqa: F401
+            import yaml  # noqa: F401
             import certifi
             import qrcode  # noqa: F401
             from PIL import ImageTk  # noqa: F401
             import auth_helper
             from cert_manager import CertManager
-            from clash_profiles import build_clash_yaml
+            from clash_profiles import build_clash_yaml, merge_clash_yaml_with_campus
             from wrdvpn_cipher import aes_ecb_encrypt, wrd_decrypt_host, wrd_encrypt_host
 
             assert Path(certifi.where()).exists(), "certifi CA bundle missing"

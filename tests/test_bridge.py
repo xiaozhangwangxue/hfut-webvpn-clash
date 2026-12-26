@@ -67,12 +67,30 @@ class TestCampusBridge(unittest.TestCase):
         html = (
             f'<script>var __vpn_hostname_data = "webvpn.hfut.edu.cn";</script>'
             f'<script src="/wengine-vpn/js/main.js?ver=1"></script>'
-            f'<a href="/https/{enc_one}/home">Portal</a>'
+            f'<script>vpn_eval((function(){{\ntop.location.href="/redirect/login";\n}}\n).toString().slice(12, -2),"");</script>'
+            f'<link href="/http-8080/{wrdvpn_cipher.wrd_encrypt_host("222.195.7.248")}/assets/a.css?vpn-6&amp;v=1" rel="stylesheet">'
+            f'<a href="javascript:this.top.vpn_inject_scripts_window(this);vpn_eval((function () {{ void(0); }}).toString().slice(14, -2))" '
+            f'onclick="var vpn_return;eval(vpn_rewrite_js((function () {{ go() }}).toString().slice(14, -2), 2));return vpn_return;" '
+            f'data-next="/https/{enc_one}/home">Portal</a>'
         ).encode("utf-8")
         cleaned = wrdvpn_cipher.rewrite_html_body(html).decode("utf-8")
         self.assertNotIn("__vpn_hostname_data", cleaned)
         self.assertNotIn("/wengine-vpn/js/main.js", cleaned)
+        self.assertNotIn("vpn_eval", cleaned)
+        self.assertNotIn("vpn_rewrite_js", cleaned)
+        self.assertNotIn("vpn_inject_scripts_window", cleaned)
+        self.assertNotIn("vpn-6", cleaned)
+        self.assertIn('top.location.href="/redirect/login";', cleaned)
+        self.assertIn("http://222.195.7.248:8080/assets/a.css?v=1", cleaned)
         self.assertIn("https://one.hfut.edu.cn/home", cleaned)
+
+        js_wrapped = 'vpn_eval((function(){\nvar a=1;\n}\n).toString().slice(12, -2),"");'.encode("utf-8")
+        self.assertEqual(wrdvpn_cipher.rewrite_asset_body(js_wrapped, "application/javascript").decode("utf-8"), "var a=1;")
+        css_wrapped = f"body{{background:url(https://webvpn.hfut.edu.cn/http-8080/{wrdvpn_cipher.wrd_encrypt_host('222.195.7.248')}/bg.png?vpn-6)}}".encode("utf-8")
+        self.assertEqual(
+            wrdvpn_cipher.rewrite_asset_body(css_wrapped, "text/css").decode("utf-8"),
+            "body{background:url(http://222.195.7.248:8080/bg.png)}",
+        )
 
         # 验证 Set-Cookie 过滤票据并去除 http 站点的 Secure 标志
         self.assertIsNone(
@@ -102,11 +120,36 @@ class TestCampusBridge(unittest.TestCase):
         self.assertIn("DOMAIN-SUFFIX,webvpn.hfut.edu.cn,DIRECT", js_txt)
         self.assertIn("IP-CIDR,222.195.0.0/18", js_txt)
 
+        upstream_airport = (
+            "proxies:\n"
+            "  - {name: 'HK-Node', type: ss, server: 1.2.3.4, port: 443}\n"
+            "proxy-groups:\n"
+            "  - {name: 'Proxies', type: select, proxies: ['HK-Node', 'DIRECT']}\n"
+            "tun:\n"
+            "  enable: true\n"
+            "  route-exclude-address:\n"
+            "    - '172.16.0.0/12'\n"
+            "dns:\n"
+            "  fake-ip-filter: ['*.lan']\n"
+            "rules:\n"
+            "  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n"
+            "  - MATCH,Proxies\n"
+        )
+        merged_yaml = clash_profiles.merge_clash_yaml_with_campus(upstream_airport, "127.0.0.1", 8790)
+        self.assertIn("HK-Node", merged_yaml)
+        self.assertIn("Proxies", merged_yaml)
+        self.assertIn("🏫 校园内网", merged_yaml)
+        self.assertLess(merged_yaml.index("172.31.0.0/16"), merged_yaml.index("172.16.0.0/12"))
+        self.assertNotIn("route-exclude-address:\n    - 172.16.0.0/12", merged_yaml)
+        self.assertIn("webvpn.hfut.edu.cn", merged_yaml)
+
         links = clash_profiles.build_import_links("127.0.0.1", 8790, lan_host="192.168.1.104", token="tok123")
         self.assertTrue(links["flclash_deeplink"].startswith("flclash://install-config?url="))
         self.assertIn(quote(links["sub_url"], safe=""), links["flclash_deeplink"])
         self.assertTrue(links["lan_sub_url"].startswith("http://192.168.1.104:8790/sub/clash.yaml"))
         self.assertIn("token=tok123", links["lan_sub_url"])
+        self.assertEqual(links["ai_base_url"], "http://127.0.0.1:8790/v1")
+        self.assertEqual(links["lan_ai_base_url"], "http://192.168.1.104:8790/v1?token=tok123")
 
         self.assertTrue(clash_profiles.is_campus_host("one.hfut.edu.cn"))
         self.assertTrue(clash_profiles.is_campus_host("172.31.243.207"))
@@ -140,6 +183,18 @@ class TestCampusBridge(unittest.TestCase):
         self.assertFalse(lan_ip.startswith("198.18."))
         self.assertFalse(lan_ip.startswith("169.254."))
 
+        iface, if_idx, phys_ip = auth_helper.get_physical_if_info()
+        self.assertFalse(iface.lower().startswith(("utun", "tun", "lo")))
+        self.assertFalse(phys_ip.startswith("198.18."))
+        factory = auth_helper.make_physical_socket_factory()
+        s_loop = factory((socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", 80)))
+        s_loop.close()
+        if sys.platform == "darwin" and if_idx > 0:
+            s_ext = factory((socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("120.209.180.217", 443)))
+            bound = int.from_bytes(s_ext.getsockopt(socket.IPPROTO_IP, 25, 4), "little")
+            s_ext.close()
+            self.assertEqual(bound, if_idx)
+
     def test_end_to_end_http_connect_tls_and_socks5_bridge(self):
         """端到端真实验证：HTTP代理、CONNECT隧道(TLS MITM & TUN明文)、SOCKS5、Location还原与订阅接口。"""
         mock_port = _free_port()
@@ -160,11 +215,26 @@ class TestCampusBridge(unittest.TestCase):
                     ck = request.headers.get("Cookie", "")
                     self.assertIn("wengine_vpn_ticketwebvpn_hfut_edu_cn=TEST_CK", ck)
                     p = request.path
+                    if p == "/mock-airport.yaml":
+                        return web.Response(
+                            text=(
+                                "proxies:\n"
+                                "  - {name: 'Mock-JP', type: ss, server: 8.8.8.8, port: 443}\n"
+                                "proxy-groups:\n"
+                                "  - {name: 'Main', type: select, proxies: ['Mock-JP', 'DIRECT']}\n"
+                                "rules:\n"
+                                "  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n"
+                                "  - MATCH,Main\n"
+                            ),
+                            content_type="text/yaml",
+                        )
                     if p == f"/http/{enc_intranet}/v1/models":
-                        return web.json_response({"object": "list", "via": "http-proxy"})
+                        return web.json_response(
+                            {"object": "list", "via": "http-proxy", "auth": request.headers.get("Authorization", "")}
+                        )
                     if p == f"/https/{enc_one}/hello":
                         return web.Response(
-                            text=f'<script>var __vpn_hostname_data="webvpn.hfut.edu.cn";</script><a href="/https/{enc_cas}/cas/login">go</a>',
+                            text=f'<script>var __vpn_hostname_data="webvpn.hfut.edu.cn";</script><script>vpn_eval((function(){{\nwindow.ok=1;\n}}\n).toString().slice(12, -2),"");</script><a href="/https/{enc_cas}/cas/login">go</a>',
                             content_type="text/html",
                         )
                     if p == f"/https/{enc_one}/redir":
@@ -175,6 +245,8 @@ class TestCampusBridge(unittest.TestCase):
                                 "Set-Cookie": f"JSESSIONID=999; Domain=webvpn.hfut.edu.cn; Path=/https/{enc_one}/",
                             },
                         )
+                    if "/wengine-test-fail" in p:
+                        return web.Response(status=302, headers={"Location": "/wengine-vpn/failed"})
                     return web.Response(status=404, text=f"unexpected:{p}")
 
                 mock_app = web.Application()
@@ -246,6 +318,8 @@ class TestCampusBridge(unittest.TestCase):
                     raw_hello = await _test_connect_tls("/hello")
                     self.assertIn(b"https://cas.hfut.edu.cn/cas/login", raw_hello)
                     self.assertNotIn(b"__vpn_hostname_data", raw_hello)
+                    self.assertNotIn(b"vpn_eval", raw_hello)
+                    self.assertIn(b"window.ok=1;", raw_hello)
 
                     raw_redir = await _test_connect_tls("/redir")
                     self.assertIn(b"Location: https://cas.hfut.edu.cn/cas/login?ok=1", raw_redir)
@@ -277,6 +351,98 @@ class TestCampusBridge(unittest.TestCase):
                     s5_resp = await r_s5.read()
                     w_s5.close()
                     self.assertIn(b'"via": "http-proxy"', s5_resp)
+
+                    # Check 5: /wengine-vpn/failed 302 拦截（避免 302 死循环并直接返回 502 说明）
+                    def _sync_failed_upstream():
+                        opener = build_opener(ProxyHandler({"http": f"http://127.0.0.1:{bridge_port}"}))
+                        try:
+                            opener.open("http://222.195.7.248:8080/wengine-test-fail", timeout=5)
+                            return 200, ""
+                        except Exception as exc:
+                            return getattr(exc, "code", 0), exc.read().decode("utf-8") if hasattr(exc, "read") else str(exc)
+
+                    st_fail, body_fail = await asyncio.to_thread(_sync_failed_upstream)
+                    self.assertEqual(st_fail, 502)
+                    self.assertIn("/wengine-vpn/failed", body_fail)
+
+                    # Check 6: 本地直连 AI (/v1/*)、通用校内反代 (/proxy/*) 与 /api/config 融合订阅
+                    def _sync_ai_and_config():
+                        opener = build_opener(ProxyHandler({}))
+                        req_ai = Request(
+                            f"http://127.0.0.1:{bridge_port}/v1/models",
+                            headers={"Authorization": "Bearer sk-unit-test"},
+                        )
+                        with opener.open(req_ai, timeout=5) as r:
+                            j_ai = json.loads(r.read().decode("utf-8"))
+                        with opener.open(
+                            f"http://127.0.0.1:{bridge_port}/proxy/http/172.31.243.207/80/v1/models", timeout=5
+                        ) as r2:
+                            j_p = json.loads(r2.read().decode("utf-8"))
+                        req_bad = Request(f"http://127.0.0.1:{bridge_port}/proxy/https/example.com/443/")
+                        bad_code = 0
+                        try:
+                            opener.open(req_bad, timeout=5)
+                        except Exception as exc:
+                            bad_code = getattr(exc, "code", 0)
+                        airport_sub = (
+                            "proxies:\n"
+                            "  - {name: 'Mock-JP', type: ss, server: 8.8.8.8, port: 443}\n"
+                            "proxy-groups:\n"
+                            "  - {name: 'Main', type: select, proxies: ['Mock-JP']}\n"
+                            "rules:\n"
+                            "  - MATCH,Main\n"
+                        )
+                        merged_self = clash_profiles.merge_clash_yaml_with_campus(airport_sub, "127.0.0.1", bridge_port)
+                        return j_ai, j_p, bad_code, merged_self
+
+                    j_ai, j_p, bad_code, merged_self = await asyncio.to_thread(_sync_ai_and_config)
+                    self.assertEqual(j_ai["via"], "http-proxy")
+                    self.assertEqual(j_ai["auth"], "Bearer sk-unit-test")
+                    self.assertEqual(j_p["via"], "http-proxy")
+                    self.assertEqual(bad_code, 403)
+                    self.assertIn("Mock-JP", merged_self)
+                    self.assertIn("IP-CIDR,172.31.0.0/16", merged_self)
+
+                    # 验证 /api/config 实时保存 upstream_sub_url（配合可访问 HTTP 订阅）
+                    plain_sub_port = _free_port()
+                    sub_app = web.Application()
+
+                    async def _mock_sub_yaml(_r):
+                        return web.Response(
+                            text=(
+                                "proxies:\n  - {name: 'Airport-SG', type: ss, server: 1.1.1.1, port: 443}\n"
+                                "proxy-groups:\n  - {name: 'Auto', type: select, proxies: ['Airport-SG']}\n"
+                                "rules:\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - MATCH,Auto\n"
+                            ),
+                            content_type="text/yaml",
+                        )
+
+                    sub_app.router.add_get("/sub.yaml", _mock_sub_yaml)
+                    sub_runner = web.AppRunner(sub_app)
+                    await sub_runner.setup()
+                    await web.TCPSite(sub_runner, "127.0.0.1", plain_sub_port).start()
+                    try:
+                        def _sync_cfg_and_merged():
+                            opener = build_opener(ProxyHandler({}))
+                            req_cfg = Request(
+                                f"http://127.0.0.1:{bridge_port}/api/config",
+                                data=json.dumps({"upstream_sub_url": f"http://127.0.0.1:{plain_sub_port}/sub.yaml"}).encode("utf-8"),
+                                headers={"Content-Type": "application/json"},
+                                method="POST",
+                            )
+                            with opener.open(req_cfg, timeout=5) as r:
+                                cfg_res = json.loads(r.read().decode("utf-8"))
+                            with opener.open(f"http://127.0.0.1:{bridge_port}/sub/clash.yaml", timeout=5) as r2:
+                                merged_res = r2.read().decode("utf-8")
+                            return cfg_res, merged_res
+
+                        cfg_res, merged_res = await asyncio.to_thread(_sync_cfg_and_merged)
+                        self.assertTrue(cfg_res["ok"])
+                        self.assertIn("Airport-SG", merged_res)
+                        self.assertIn("🏫 校园内网", merged_res)
+                        self.assertLess(merged_res.index("172.31.0.0/16"), merged_res.index("172.16.0.0/12"))
+                    finally:
+                        await sub_runner.cleanup()
                 finally:
                     wrdvpn_cipher.WEBVPN_ORIGIN = orig_origin
                     bridge_server.WEBVPN_ORIGIN = orig_b_origin

@@ -54,6 +54,18 @@ _VPN_MAIN_JS_RE = re.compile(
     r'<script[^>]*src=["\'][^"\']*?/wengine-vpn/js/main\.js[^"\']*["\'][^>]*>\s*</script>',
     re.IGNORECASE,
 )
+_VPN_INJECT_WIN_RE = re.compile(
+    r"this\.top\.vpn_inject_scripts_window\s*\(\s*this\s*\)\s*;?",
+)
+_VPN_EVAL_RE = re.compile(
+    r'vpn_eval\s*\(\s*\(\s*function\s*\(\)\s*\{\s*\n?([\s\S]*?)\n?\s*\}\s*\)\.toString\(\)\.slice\(\s*\d+\s*,\s*-?\d+\s*\)(?:\s*,\s*(?:""|\'\'|\d+))?\s*\)\s*;?'
+)
+_VPN_REWRITE_JS_RE = re.compile(
+    r"(?:var\s+vpn_return\s*;\s*)?eval\s*\(\s*vpn_rewrite_js\s*\(\s*\(\s*function\s*\(\)\s*\{\s*([\s\S]*?)\s*\}\s*\)\.toString\(\)\.slice\(\s*\d+\s*,\s*-?\d+\s*\)(?:\s*,\s*\d+)?\s*\)\s*\)\s*;?(?:\s*return\s+vpn_return\s*;)?"
+)
+_VPN_QS_HEAD_RE = re.compile(r"\?vpn-\d+(?:-[a-z0-9]+)?(?:&amp;|&)")
+_VPN_QS_MID_RE = re.compile(r"(?:&amp;|&)vpn-\d+(?:-[a-z0-9]+)?\b")
+_VPN_QS_SOLO_RE = re.compile(r"\?vpn-\d+(?:-[a-z0-9]+)?(?=(?:[\"'#\s<>)\],]|$))")
 _VPN_PATH_PREFIX_RE = re.compile(
     r"^/(?:http|https)(?:-\d+)?/" + WRD_PREFIX_HEX + r"[0-9a-fA-F]+",
     re.IGNORECASE,
@@ -266,11 +278,14 @@ def rewrite_set_cookie(cookie_hdr: str, target_host: str, target_scheme: str) ->
     return "; ".join(new_attrs)
 
 
-def rewrite_html_body(html_bytes: bytes, charset: str = "utf-8") -> bytes:
-    """剥离 WebVPN 注入脚本并还原页面内嵌的 /http/<hex> 链接。"""
-    text = html_bytes.decode(charset, errors="replace")
-    text = _VPN_SCRIPT_BLOCK_RE.sub("", text)
-    text = _VPN_MAIN_JS_RE.sub("", text)
+def _unwrap_vpn_text(text: str, is_html: bool = False) -> str:
+    if is_html:
+        text = _VPN_SCRIPT_BLOCK_RE.sub("", text)
+        text = _VPN_MAIN_JS_RE.sub("", text)
+        text = _VPN_INJECT_WIN_RE.sub("", text)
+        text = _VPN_REWRITE_JS_RE.sub(lambda m: m.group(1), text)
+
+    text = _VPN_EVAL_RE.sub(lambda m: m.group(1), text)
 
     def _repl(match: re.Match[str]) -> str:
         origin = _format_origin(match.group(1), match.group(2), match.group(3))
@@ -278,4 +293,22 @@ def rewrite_html_body(html_bytes: bytes, charset: str = "utf-8") -> bytes:
 
     text = _WEBVPN_ABS_RE.sub(_repl, text)
     text = _WEBVPN_REL_RE.sub(_repl, text)
-    return text.encode(charset, errors="replace")
+    text = _VPN_QS_HEAD_RE.sub("?", text)
+    text = _VPN_QS_MID_RE.sub("", text)
+    text = _VPN_QS_SOLO_RE.sub("", text)
+    return text
+
+
+def rewrite_html_body(html_bytes: bytes, charset: str = "utf-8") -> bytes:
+    """剥离 WebVPN 注入脚本/vpn_eval 封装并还原页面内嵌的 /http/<hex> 链接（按字节保真兼容 UTF-8 与 GBK）。"""
+    text = html_bytes.decode("latin-1")
+    return _unwrap_vpn_text(text, is_html=True).encode("latin-1")
+
+
+def rewrite_asset_body(body_bytes: bytes, content_type: str = "") -> bytes:
+    """剥离 WebVPN 对 JS/CSS 资源注入的 vpn_eval 包装与 /http/<hex> 地址重写。"""
+    low = content_type.lower()
+    if "html" in low:
+        return rewrite_html_body(body_bytes)
+    text = body_bytes.decode("latin-1")
+    return _unwrap_vpn_text(text, is_html=False).encode("latin-1")
