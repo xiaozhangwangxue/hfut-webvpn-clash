@@ -300,6 +300,22 @@
       word-break: break-all; cursor: pointer; user-select: text;
     }
 
+    .client-cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin: 12px 0; }
+    .client-cfg-card {
+      padding: 12px 14px; border-radius: 12px; background: var(--bg-subtle); border: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .client-cfg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 700; font-size: 13.5px; }
+    .client-cfg-head label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+    .client-cfg-meta { font-size: 11.8px; color: var(--text-secondary); line-height: 1.45; word-break: break-all; }
+    .cfg-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+    .cfg-tag {
+      font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--bg-card); color: var(--text-secondary);
+    }
+    .cfg-tag.on { color: #10b981; border-color: rgba(16, 185, 129, 0.4); }
+    .cfg-tag.bak { color: #38bdf8; border-color: rgba(56, 189, 248, 0.4); }
+
     .metrics-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
     @media (max-width: 720px) { .metrics-row { grid-template-columns: repeat(2, 1fr); } }
     .metric-box { padding: 12px 14px; border-radius: 13px; background: var(--bg-subtle); border: 1px solid var(--border); }
@@ -356,6 +372,7 @@
             <span class="url-code selectable" id="sub-url-text"></span>
             <a class="btn btn-emerald" id="flclash-btn" href="#">⚡ 一键导入 FlClash</a>
             <button type="button" class="btn btn-primary" onclick="copyTextById('sub-url-text', 'FlClash 订阅链接', this)">📋 复制订阅链接</button>
+            <button type="button" class="btn btn-ghost" onclick="switchToTab('clients');document.getElementById('tabs-bar')?.scrollIntoView({behavior:'smooth'});">🧩 一键配置 AI 客户端</button>
           </div>
           <div class="merge-bar">
             <input type="url" class="text-input" id="upstream-sub-input" placeholder="可选：粘贴你现有的机场 Clash 订阅 URL（融合后外网与校内网同时通，不必来回切换）" />
@@ -385,6 +402,7 @@
           <div class="tab-indicator" id="tab-indicator"></div>
           <button type="button" class="tab-btn active" data-tab="flclash">FlClash 接入（推荐）</button>
           <button type="button" class="tab-btn" data-tab="ai">🤖 AI 客户端直连 (/v1)</button>
+          <button type="button" class="tab-btn" data-tab="clients">🧩 一键配置 7 款客户端</button>
           <button type="button" class="tab-btn" data-tab="coexist">手动脚本覆写共存</button>
           <button type="button" class="tab-btn" data-tab="ca">HTTPS 根证书与系统 PAC</button>
           <button type="button" class="tab-btn" data-tab="all-links">全部导入地址汇总</button>
@@ -439,6 +457,32 @@
             <span style="font-size:12.5px;color:var(--text-secondary);">上游校内 AI 平台目标地址：</span>
             <input type="url" class="text-input" id="ai-target-input" placeholder="默认 http://172.31.243.207" />
             <button type="button" class="btn btn-ghost" onclick="saveAiTarget(this)">保存 AI 目标地址</button>
+            <button type="button" class="btn btn-primary" onclick="switchToTab('clients')">🧩 去一键配置 7 款客户端 →</button>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="panel-clients">
+          <p class="muted">
+            输入学校 AI 平台的 <code>API Key (sk-...)</code> 后，可一键写入或恢复本机 <strong>Codex / Claude Code / DeepSeek Harness / ZCode / WorkBuddy / Antigravity (obsidian-prism) / Cherry Studio</strong> 配置。写入前会自动备份原始文件快照。
+          </p>
+          <div class="merge-bar" style="margin-top:0;">
+            <input type="password" class="text-input" id="cfg-api-key" placeholder="粘贴你的学校 AI API Key（例如 sk-...）" autocomplete="off" />
+            <button type="button" class="btn btn-ghost" onclick="toggleCfgKeyVis(this)">显示 Key</button>
+            <select class="text-input" id="cfg-endpoint" style="flex:0.8;min-width:240px;"></select>
+            <select class="text-input" id="cfg-model" style="flex:0.45;min-width:170px;"></select>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 4px;">
+            <button type="button" class="btn btn-ghost" onclick="selectClientCards('all')">全选 7 款</button>
+            <button type="button" class="btn btn-ghost" onclick="selectClientCards('installed')">仅选已安装/已有目录</button>
+            <button type="button" class="btn btn-ghost" onclick="loadClientsState(true, this)">🔄 刷新检测</button>
+            <button type="button" class="btn btn-primary" id="btn-cfg-apply" onclick="applyClientConfig(this)">⚡ 一键写入选中配置（自动备份）</button>
+            <button type="button" class="btn btn-ghost" id="btn-cfg-restore" onclick="restoreClientConfig(this)">↩ 一键恢复原配置</button>
+          </div>
+          <div class="client-cfg-grid" id="client-cards-grid">正在检测本机已安装客户端...</div>
+          <div id="cfg-cherry-box" class="alert-box" style="display:none;margin-top:8px;"></div>
+          <div id="cfg-result-box" class="terminal-box" style="display:none;">
+            <div class="terminal-head"><div class="mac-dots"><i></i><i></i><i></i><span class="term-lang">client-configurator</span></div></div>
+            <pre id="cfg-result-log"></pre>
           </div>
         </div>
 
@@ -773,6 +817,159 @@
       localStorage.setItem("hfut_clash_theme", next);
     }
 
+    function switchToTab(tabName) {
+      const btn = document.querySelector(`.tab-btn[data-tab="${tabName}"]`);
+      if (btn) btn.click();
+    }
+
+    function escHtml(str) {
+      return String(str || "").replace(/[&<>"']/g, (ch) => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]
+      ));
+    }
+
+    let clientsLoadedOnce = false;
+
+    function renderClientCards(data) {
+      const epSel = document.getElementById("cfg-endpoint");
+      const mSel = document.getElementById("cfg-model");
+      if (epSel && epSel.options.length === 0) {
+        const opts = (data.endpoint_options && data.endpoint_options.length)
+          ? data.endpoint_options
+          : [{ label: "本机网关直连 · 推荐", url: data.default_base_url || (location.origin + "/v1") }];
+        epSel.innerHTML = opts.map((o) => `<option value="${escHtml(o.url)}">${escHtml(o.label)} (${escHtml(o.url)})</option>`).join("");
+      }
+      if (mSel && mSel.options.length === 0) {
+        const models = data.models || ["DeepSeek-V4.1-Flash", "Qwen3.8-Flash", "GLM-5.3", "GLM-5.3-Flash"];
+        mSel.innerHTML = models.map((m) => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join("");
+      }
+      const prevChecked = {};
+      document.querySelectorAll(".cfg-client-chk").forEach((c) => { prevChecked[c.value] = c.checked; });
+      const grid = document.getElementById("client-cards-grid");
+      grid.innerHTML = (data.clients || []).map((c) => {
+        const checked = (c.id in prevChecked) ? prevChecked[c.id] : (c.id !== "cherry_studio");
+        const tags = [
+          `<span class="cfg-tag ${c.installed ? "on" : ""}">${c.installed ? "已检测到" : "未检测到目录"}</span>`,
+          `<span class="cfg-tag ${c.configured ? "on" : ""}">${c.configured ? "已接管 HFUT" : "未接管"}</span>`,
+          c.has_backup ? `<span class="cfg-tag bak">可恢复原配置</span>` : "",
+        ].filter(Boolean).join("");
+        return `
+          <div class="client-cfg-card" data-cid="${escHtml(c.id)}" data-installed="${c.installed ? "1" : "0"}">
+            <div class="client-cfg-head">
+              <label><input type="checkbox" class="cfg-client-chk" value="${escHtml(c.id)}" ${checked ? "checked" : ""} />${escHtml(c.name)}</label>
+            </div>
+            <div class="cfg-tags">${tags}</div>
+            <div class="client-cfg-meta">路径：<code>${escHtml(c.config_hint)}</code><br />${escHtml(c.note || c.summary)}</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function loadClientsState(manual, btn) {
+      if (manual && btn) flashBtn(btn, "✓ 已刷新");
+      try {
+        const r = await fetch("/api/clients" + tokenParam);
+        const d = await r.json();
+        if (d.ok) {
+          clientsLoadedOnce = true;
+          renderClientCards(d);
+        }
+      } catch (e) {
+        if (manual) showToast("读取客户端状态失败: " + e);
+      }
+    }
+
+    function toggleCfgKeyVis(btn) {
+      const inp = document.getElementById("cfg-api-key");
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      btn.textContent = show ? "隐藏 Key" : "显示 Key";
+    }
+
+    function selectClientCards(mode) {
+      document.querySelectorAll(".cfg-client-chk").forEach((chk) => {
+        if (mode === "all") chk.checked = true;
+        else chk.checked = chk.closest(".client-cfg-card")?.dataset.installed === "1";
+      });
+    }
+
+    function selectedClientIds() {
+      return Array.from(document.querySelectorAll(".cfg-client-chk:checked")).map((c) => c.value);
+    }
+
+    function showCfgResult(lines, cherryItem) {
+      const box = document.getElementById("cfg-result-box");
+      const pre = document.getElementById("cfg-result-log");
+      pre.textContent = lines.join("\n");
+      box.style.display = "block";
+      const cbox = document.getElementById("cfg-cherry-box");
+      if (cherryItem && cherryItem.deeplink) {
+        cbox.style.display = "block";
+        cbox.innerHTML = `<strong>Cherry Studio 深链已就绪：</strong><a class="btn btn-primary" style="padding:5px 10px;font-size:12px;margin-left:6px;" href="${escHtml(cherryItem.deeplink)}">打开 Cherry Studio 导入</a> <span class="muted">若未弹出，请手动新增 OpenAI 类型供应商：地址 <code>${escHtml(cherryItem.manual_payload?.base_url || "")}</code></span>`;
+      }
+    }
+
+    async function applyClientConfig(btn) {
+      const apiKey = document.getElementById("cfg-api-key").value.trim();
+      if (!apiKey) {
+        showToast("请先输入你的学校 AI API Key");
+        document.getElementById("cfg-api-key").focus();
+        return;
+      }
+      const clients = selectedClientIds();
+      if (!clients.length) {
+        showToast("请至少勾选 1 个客户端");
+        return;
+      }
+      const baseUrl = document.getElementById("cfg-endpoint").value;
+      const defaultModel = document.getElementById("cfg-model").value;
+      btn.disabled = true;
+      try {
+        const r = await fetch("/api/clients/apply" + tokenParam, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: apiKey, base_url: baseUrl, default_model: defaultModel, clients, launch_external: true }),
+        });
+        const d = await r.json();
+        const lines = (d.results || []).map((x) => `${x.ok ? "✅" : "❌"} [${x.id}] ${x.message || x.error || ""}`);
+        if (d.error) lines.unshift("❌ " + d.error);
+        const cherry = (d.results || []).find((x) => x.id === "cherry_studio" && x.deeplink);
+        showCfgResult(lines, cherry);
+        if (d.clients) renderClientCards(d);
+        showToast(d.ok ? "已完成所选客户端配置" : (d.error || "部分配置未完成"));
+      } catch (e) {
+        showToast("配置请求失败: " + e);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function restoreClientConfig(btn) {
+      const clients = selectedClientIds();
+      if (!clients.length) {
+        showToast("请先勾选需要恢复的客户端");
+        return;
+      }
+      if (!confirm("确认恢复所选客户端之前自动备份的原始配置文件吗？（仅 HFUT 新增的文件会被移除）")) return;
+      btn.disabled = true;
+      try {
+        const r = await fetch("/api/clients/restore" + tokenParam, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clients }),
+        });
+        const d = await r.json();
+        const lines = (d.results || []).map((x) => `${x.ok ? "↩ ✅" : (x.skipped ? "⏭" : "❌")} [${x.id}] ${x.message || x.error || ""}`);
+        showCfgResult(lines, null);
+        if (d.clients) renderClientCards(d);
+        showToast("已完成所选客户端恢复操作");
+      } catch (e) {
+        showToast("恢复请求失败: " + e);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     function initTabs() {
       const bar = document.getElementById("tabs-bar");
       const ind = document.getElementById("tab-indicator");
@@ -788,6 +985,9 @@
           moveIndicator(btn);
           document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
           document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+          if (btn.dataset.tab === "clients" && !clientsLoadedOnce) {
+            loadClientsState(false);
+          }
         });
       });
       requestAnimationFrame(() => moveIndicator(btns[0]));

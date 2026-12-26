@@ -15,7 +15,8 @@
 **HFUT WebVPN Clash** authenticates with Hefei University of Technology CAS using pure HTTP + lightweight 13 MB ONNX CAPTCHA recognition (zero browser automation), auto-renews your WebVPN session ticket daily at `08:00`, and exposes a single-port (`8790`) local gateway + subscription server:
 
 * **Airport Coexistence Fusion**: Paste any existing Clash subscription URL to automatically merge your overseas proxies with campus routes (`*.hfut.edu.cn`, `172.31.0.0/16`, `210.45.240.0/20`, `121.251.16.0/20`, `222.195.0.0/18`) into a single unified profile—no manual profile switching or timeouts on `172.31.*`.
-* **Local AI Reverse Proxy (`/v1`)**: Exposes `http://127.0.0.1:8790/v1` forwarding directly to `http://172.31.243.207/v1` (customizable) so Node.js / Undici AI clients (Antigravity, OpenClaw, Cherry Studio, Cursor) work cleanly without OS proxy bypass or TUN configuration.
+* **Local AI Reverse Proxy (`/v1`)**: Exposes `http://127.0.0.1:8790/v1` forwarding directly to `http://172.31.243.207/v1` (customizable) so Node.js / Undici AI clients (Antigravity, OpenClaw, Cherry Studio, Claude Code) work cleanly without OS proxy bypass or TUN configuration.
+* **One-Click AI Client Configurator (Modify & Restore)**: Built into the desktop app, web console, and `cli.py` (`configure-clients` / `restore-clients`) for **Codex / Claude Code / DeepSeek Harness / ZCode / WorkBuddy / Antigravity (obsidian-prism) / Cherry Studio**, automatically snapshotting originals before editing for exact one-click restore.
 * **Single-Port HTTP / CONNECT TLS MITM / SOCKS5 / WebSocket Multiplexer**: Handles Clash System Proxy and TUN mode (`CONNECT host:80` plain HTTP and `CONNECT host:443` TLS), strips WebVPN injected scripts (`vpn_eval`, `vpn_rewrite_js`), and restores redirects/cookies back to original campus hosts.
 * **Cross-Platform Desktop & CLI**: Prebuilt portable packages for **Windows (`x64`)**, **macOS (`arm64`)**, and **Linux (`x86_64`)** plus headless `cli.py`.
 
@@ -51,6 +52,13 @@ python cli.py links
 python3 -m unittest discover -s tests -v
 pyinstaller --noconfirm build_macos.spec   # or build_windows.spec / build_linux.spec
 ```
+
+## Changelog
+
+### v1.0.4 (2026-12-26)
+* **Fix WebVPN `HTTP 302` CookieJar Poisoning**: Enabled `DummyCookieJar()` in `aiohttp.ClientSession`, stripped client `wengine_vpn_ticket*` cookies on forward, and added automatic 302 cookie-refresh retry in `/api/probe`.
+* **Fix macOS Button Click Unresponsiveness**: Switched macOS builds to Python 3.14 + Tcl/Tk `9.0.5`, reorganized main action buttons into two non-crushed rows, and added `SubjectKeyIdentifier` / `AuthorityKeyIdentifier` X509 extensions to generated leaf certificates for strict OpenSSL verification.
+* **One-Click AI Client Configurator (Modify & Snapshot Restore)**: Added GUI dialog, Web UI tab, `/api/clients*` endpoints, and CLI subcommands (`configure-clients` / `restore-clients`) covering **Codex, Claude Code, DeepSeek Harness, ZCode, WorkBuddy, Antigravity (obsidian-prism), and Cherry Studio**.
 
 ## License
 

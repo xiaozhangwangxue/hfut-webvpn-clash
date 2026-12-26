@@ -146,7 +146,7 @@ class CertManager:
                     x509.NameAttribute(NameOID.COMMON_NAME, norm_host[:64]),
                 ]
             )
-            leaf_cert = (
+            leaf_builder = (
                 x509.CertificateBuilder()
                 .subject_name(subject)
                 .issuer_name(self._ca_cert.subject)
@@ -171,8 +171,14 @@ class CertManager:
                 )
                 .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
                 .add_extension(x509.SubjectAlternativeName(self._build_san_list(norm_host)), critical=False)
-                .sign(self._ca_key, hashes.SHA256())
+                .add_extension(x509.SubjectKeyIdentifier.from_public_key(self._leaf_key.public_key()), critical=False)
             )
+            try:
+                ca_ski = self._ca_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
+                aki = x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_ski)
+            except x509.ExtensionNotFound:
+                aki = x509.AuthorityKeyIdentifier.from_issuer_public_key(self._ca_key.public_key())
+            leaf_cert = leaf_builder.add_extension(aki, critical=False).sign(self._ca_key, hashes.SHA256())
 
             leaf_pem = leaf_cert.public_bytes(serialization.Encoding.PEM) + self._ca_cert.public_bytes(
                 serialization.Encoding.PEM

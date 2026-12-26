@@ -451,6 +451,192 @@ class TestCampusBridge(unittest.TestCase):
 
         asyncio.run(run_e2e())
 
+    def test_cookiejar_302_not_poisoned_and_probe_recovers(self):
+        import asyncio
+        from aiohttp import web
+
+        async def run_test():
+            cookie_state = {"ck": "wengine_vpn_ticketwebvpn_hfut_edu_cn=STALE_OLD"}
+            seen_cookies = []
+            refresh_calls = 0
+
+            async def mock_portal(request):
+                ck = request.headers.get("Cookie", "")
+                seen_cookies.append(ck)
+                if "FRESH_NEW" not in ck:
+                    return web.Response(
+                        status=302,
+                        headers={
+                            "Location": "https://webvpn.hfut.edu.cn/login",
+                            "Set-Cookie": "wengine_vpn_ticketwebvpn_hfut_edu_cn=POISON_RESET; Path=/",
+                        },
+                    )
+                return web.json_response({"data": [{"name": "教务系统"}]})
+
+            async def refresh_cb():
+                nonlocal refresh_calls
+                refresh_calls += 1
+                cookie_state["ck"] = "wengine_vpn_ticketwebvpn_hfut_edu_cn=FRESH_NEW"
+                return cookie_state["ck"]
+
+            app = web.Application()
+            app.router.add_get("/user/portal_groups", mock_portal)
+            runner = web.AppRunner(app)
+            await runner.setup()
+            mock_port = _free_port()
+            await web.TCPSite(runner, "127.0.0.1", mock_port).start()
+
+            orig_b = bridge_server.WEBVPN_ORIGIN
+            bridge_server.WEBVPN_ORIGIN = f"http://127.0.0.1:{mock_port}"
+            with tempfile.TemporaryDirectory() as tmp:
+                cm = cert_manager.CertManager(Path(tmp))
+                srv = bridge_server.BridgeServer(
+                    get_cookie=lambda: cookie_state["ck"],
+                    cert_manager=cm,
+                    refresh_cookie_cb=refresh_cb,
+                    webvpn_ip="127.0.0.1",
+                    data_dir=Path(tmp),
+                )
+                bridge_p = _free_port()
+                await srv.start("127.0.0.1", bridge_p)
+                try:
+                    probe = await srv._run_probe()
+                    self.assertTrue(probe["ok"], probe)
+                    self.assertEqual(refresh_calls, 1)
+                    self.assertEqual(len(seen_cookies), 2)
+                    self.assertNotIn("POISON_RESET", seen_cookies[1])
+                    self.assertIn("FRESH_NEW", seen_cookies[1])
+
+                    # 验证 /api/clients HTTP 路由闭环与 LAN Token 校验
+                    from unittest.mock import patch
+
+                    home_dir = Path(tmp) / "fake_home"
+                    (home_dir / ".claude").mkdir(parents=True)
+                    with patch("pathlib.Path.home", return_value=home_dir):
+                        def _http_clients():
+                            opener = build_opener(ProxyHandler({}))
+                            with opener.open(f"http://127.0.0.1:{bridge_p}/api/clients", timeout=5) as r:
+                                g = json.loads(r.read().decode("utf-8"))
+                            req_a = Request(
+                                f"http://127.0.0.1:{bridge_p}/api/clients/apply",
+                                data=json.dumps(
+                                    {"api_key": "sk-http-test", "clients": ["claudecode"], "launch_external": False}
+                                ).encode("utf-8"),
+                                headers={"Content-Type": "application/json"},
+                                method="POST",
+                            )
+                            with opener.open(req_a, timeout=5) as r:
+                                a = json.loads(r.read().decode("utf-8"))
+                            req_r = Request(
+                                f"http://127.0.0.1:{bridge_p}/api/clients/restore",
+                                data=json.dumps({"clients": ["claudecode"]}).encode("utf-8"),
+                                headers={"Content-Type": "application/json"},
+                                method="POST",
+                            )
+                            with opener.open(req_r, timeout=5) as r:
+                                rst = json.loads(r.read().decode("utf-8"))
+                            return g, a, rst
+
+                        g, a, rst = await asyncio.to_thread(_http_clients)
+                        self.assertTrue(g["ok"])
+                        self.assertTrue(a["ok"])
+                        self.assertTrue(rst["ok"])
+                        self.assertFalse((home_dir / ".claude" / "settings.json").exists())
+                finally:
+                    bridge_server.WEBVPN_ORIGIN = orig_b
+                    await srv.stop()
+                    await runner.cleanup()
+
+        asyncio.run(run_test())
+
+    def test_client_configurator_modify_backup_and_restore(self):
+        import base64
+        import client_configurator
+        from urllib.parse import parse_qs, urlsplit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            bdir = Path(tmp) / "backups"
+            (home / ".codex").mkdir(parents=True)
+            (home / ".claude").mkdir(parents=True)
+            (home / ".dsh" / "profiles" / "desktop").mkdir(parents=True)
+            (home / ".zcode" / "v2").mkdir(parents=True)
+            (home / ".workbuddy").mkdir(parents=True)
+            (home / ".gemini" / "config" / "plugins" / "obsidian-prism").mkdir(parents=True)
+
+            orig_files = {
+                home / ".codex" / "config.toml": b'# user comment\nmodel = "gpt-5"\n\n[model_providers.deepseek]\nname = "deepseek"\nbase_url = "https://api.deepseek.com/"\n',
+                home / ".claude" / "settings.json": json.dumps({"hooks": {"x": 1}, "env": {"ANTHROPIC_API_KEY": "old-k", "FOO": "bar"}}).encode(),
+                home / ".dsh" / "profiles" / "desktop" / "cordis.patch.yml": b'- id: ui-chat\n  config:\n    transcriptView: detailed\n',
+                home / ".dsh" / ".credentials.yaml": b'version: 1\nrecords:\n  k/v:\n    kind: grant\n    payload: {}\nrefs:\n  OTHER_REF: keep-me\n',
+                home / ".workbuddy" / "models.json": json.dumps({"models": [{"id": "custom:1", "name": "KeepMe", "vendor": "Other", "url": "https://x/v1/chat/completions", "apiKey": "k"}], "availableModels": ["KeepMe"]}).encode(),
+                home / ".gemini" / "config" / "plugins" / "obsidian-prism" / "llm-profiles.json": json.dumps({"version": 1, "profiles": [], "bindings": {"thought": {"mode": "machine", "profileId": "", "modelOverride": ""}}}).encode(),
+            }
+            for p, content in orig_files.items():
+                p.write_bytes(content)
+
+            cc = client_configurator.ClientConfigurator(backup_dir=bdir, home_dir=home)
+            det = cc.detect_clients()
+            self.assertEqual(len(det["clients"]), 7)
+
+            res = cc.configure_clients(
+                api_key="sk-test-first",
+                base_url="http://127.0.0.1:8790/v1",
+                default_model="GLM-5.3",
+                launch_external=False,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(sum(1 for r in res["results"] if r["ok"]), 7)
+
+            # Codex checks
+            codex_txt = (home / ".codex" / "config.toml").read_text("utf-8")
+            self.assertIn("[model_providers.hfut]", codex_txt)
+            self.assertIn('wire_api = "chat"', codex_txt)
+            self.assertIn('model_provider = "hfut"', codex_txt)
+            self.assertIn("[model_providers.deepseek]", codex_txt)
+
+            # Claude Code checks (no /v1 suffix!)
+            claude_doc = json.loads((home / ".claude" / "settings.json").read_text("utf-8"))
+            self.assertEqual(claude_doc["env"]["ANTHROPIC_BASE_URL"], "http://127.0.0.1:8790")
+            self.assertEqual(claude_doc["env"]["ANTHROPIC_AUTH_TOKEN"], "sk-test-first")
+            self.assertNotIn("ANTHROPIC_API_KEY", claude_doc["env"])
+            self.assertEqual(claude_doc["hooks"], {"x": 1})
+
+            # DSH checks
+            dsh_creds = (home / ".dsh" / ".credentials.yaml").read_text("utf-8")
+            self.assertIn("OPENAI_COMPATIBLE_API_KEY: sk-test-first", dsh_creds)
+            self.assertIn("OTHER_REF: keep-me", dsh_creds)
+
+            # WorkBuddy checks
+            wb_doc = json.loads((home / ".workbuddy" / "models.json").read_text("utf-8"))
+            self.assertTrue(any(m.get("id") == "custom:1" for m in wb_doc["models"]))
+            self.assertTrue(
+                any(
+                    m.get("id") == "GLM-5.3"
+                    and m.get("vendor") == "HFUT AI"
+                    and m.get("url") == "http://127.0.0.1:8790/v1/chat/completions"
+                    for m in wb_doc["models"]
+                )
+            )
+
+            # Cherry Studio deeplink check
+            cherry = next(r for r in res["results"] if r["id"] == "cherry_studio")
+            q = parse_qs(urlsplit(cherry["deeplink"]).query)
+            payload = json.loads(base64.urlsafe_b64decode(q["data"][0]).decode("utf-8"))
+            self.assertEqual(payload["baseUrl"], "http://127.0.0.1:8790/v1")
+            self.assertEqual(payload["apiKey"], "sk-test-first")
+
+            # Second configure must update key without clobbering original backup!
+            cc.configure_clients(api_key="sk-test-second", base_url="http://127.0.0.1:8790/v1", launch_external=False)
+
+            # Exact restore check
+            rst = cc.restore_clients()
+            self.assertTrue(rst["ok"])
+            for p, orig_bytes in orig_files.items():
+                self.assertEqual(p.read_bytes(), orig_bytes, f"Mismatch after restore for {p}")
+            # Newly created zcode provider_config.json did not exist originally -> deleted cleanly
+            self.assertFalse((home / ".zcode" / "v2" / "provider_config.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,6 +26,7 @@
 * **纯协议自动获取并续期 Cookie**：复用轻量化 13MB ONNX 图形验证码识别模型（零 Playwright、零浏览器依赖），支持每日早 `08:00` 自动保活与代理 `302` 过期无感重试。
 * **机场订阅一键无损融合**：粘贴现有 Clash 机场订阅链接即可将全部外网节点与合工大校园规则融合成单一订阅，无需切换配置文件或手写脚本，外网与 `172.31.*` / `*.hfut.edu.cn` 同时连通。
 * **AI 客户端本机直连反代 (`/v1`)**：针对 Node.js / Antigravity / OpenClaw / Cherry Studio / Claude Code 等默认绕过系统代理导致 `172.31.243.207:80` `UND_ERR_CONNECT_TIMEOUT` 的场景，直接将 Base URL 设为 `http://127.0.0.1:8790/v1` 即可无需 TUN 稳定直连校内模型平台。
+* **7 款 AI 客户端一键配置与无损备份恢复**：桌面端「一键配置 AI 客户端」、Web 控制台与 CLI (`configure-clients` / `restore-clients`) 均支持输入 API Key 后一键配置 **Codex / Claude Code / DeepSeek Harness / ZCode / WorkBuddy / Antigravity (obsidian-prism) / Cherry Studio**，修改前自动保存原始配置快照，支持随时一键还原。
 * **多种导入与跨设备分享**：
   * **FlClash 一键唤起深链**（`flclash://install-config?url=...`）与 **Clash / Mihomo 订阅链接**（`http://127.0.0.1:8790/sub/clash.yaml`）
   * **FlClash 全局覆写 Script** 与 **Proxy Provider 链接**
@@ -120,6 +121,15 @@ curl -sS http://127.0.0.1:8790/v1/models -H "Authorization: Bearer <你的校内
 ├── tests/               # 单元测试与端到端 Mock WebVPN 隧道测试
 └── assets/              # 含合工大校徽的应用图标与内置 ONNX 识别模型
 ```
+
+---
+
+## 版本更新说明 (Changelog)
+
+### v1.0.4 (2026-12-26)
+* **修复 WebVPN `HTTP 302` 死循环 Bug**：显式为 `aiohttp.ClientSession` 启用 `DummyCookieJar()`，防止 302 响应下发的失效 `wengine_vpn_ticket` 污染连接池；转发时剥离客户端旧票据，并在 `/api/probe` 遇 302 时自动单飞刷新重试。
+* **彻底修复 macOS 客户端按钮点击无响应**：macOS 端升级使用 Python 3.14 + Tcl/Tk `9.0.5` 构建（解决 Tcl/Tk `8.6.12` 在新版 macOS 上吞掉按钮点击事件的问题），主界面按钮改为双排等宽防挤压布局，并为 Root CA 叶证书补全 `SKI/AKI` X509 扩展以兼容严格 TLS 校验。
+* **新增 7 款 AI 客户端一键配置与备份恢复**：桌面弹窗、Web 控制台与 `cli.py`（`configure-clients` / `restore-clients`）均支持输入 API Key 后一键写入并自动快照备份 **Codex / Claude Code / DeepSeek Harness / ZCode / WorkBuddy / Antigravity (obsidian-prism) / Cherry Studio** 配置，随时一键还原原文件。
 
 ---
 

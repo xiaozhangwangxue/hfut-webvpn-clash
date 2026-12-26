@@ -195,6 +195,7 @@ async def _serve_async(args: argparse.Namespace, store: CliStore) -> None:
         lan_ip_cb=get_lan_ip,
         upstream_sub_url=cfg.get("upstream_sub_url", ""),
         ai_target_url=cfg.get("ai_target_url", "http://172.31.243.207"),
+        data_dir=store.data_dir,
     )
     await server.start(host=host, port=port)
 
@@ -282,13 +283,24 @@ def main() -> None:
 
     sub.add_parser("status", help="查看当前凭据、Cookie 与根证书状态")
 
+    p_cfg = sub.add_parser("configure-clients", help="一键配置 7 款 AI 客户端（修改前自动备份）")
+    p_cfg.add_argument("--api-key", required=True, help="校园 AI 平台 API Key (sk-...)")
+    p_cfg.add_argument("--base-url", default="", help="接入地址（默认 http://127.0.0.1:<port>/v1）")
+    p_cfg.add_argument("--model", default="DeepSeek-V4.1-Flash", help="默认模型名")
+    p_cfg.add_argument("--clients", nargs="*", default=None, help="指定客户端 ID 列表，留空则配置全部 7 款")
+    p_cfg.add_argument("--launch", action="store_true", help="同时尝试唤起 Cherry Studio 深链")
+
+    p_rst = sub.add_parser("restore-clients", help="一键恢复被修改的 AI 客户端原始配置")
+    p_rst.add_argument("--clients", nargs="*", default=None, help="指定要恢复的客户端 ID 列表，留空则恢复所有已备份项")
+
     args = parser.parse_args()
     store = CliStore()
 
     if args.command == "login":
         raise SystemExit(cmd_login(args, store))
     if args.command == "refresh":
-        raise SystemExit(cmd_refresh(args, store))
+        return_code = cmd_refresh(args, store)
+        raise SystemExit(return_code)
     if args.command == "links":
         raise SystemExit(cmd_links(args, store))
     if args.command == "trust-ca":
@@ -301,6 +313,27 @@ def main() -> None:
         return
     if args.command == "status":
         raise SystemExit(cmd_status(store))
+    if args.command == "configure-clients":
+        from client_configurator import ClientConfigurator
+
+        cfg = store.load_config()
+        port = int(cfg.get("port", DEFAULT_PORT))
+        base = args.base_url.strip() or f"http://127.0.0.1:{port}/v1"
+        res = ClientConfigurator(store.data_dir / "client_backups").configure_clients(
+            api_key=args.api_key,
+            base_url=base,
+            client_ids=args.clients,
+            default_model=args.model,
+            launch_external=args.launch,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        raise SystemExit(0 if res.get("ok") else 1)
+    if args.command == "restore-clients":
+        from client_configurator import ClientConfigurator
+
+        res = ClientConfigurator(store.data_dir / "client_backups").restore_clients(client_ids=args.clients)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        raise SystemExit(0)
 
 
 if __name__ == "__main__":

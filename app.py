@@ -69,6 +69,7 @@ class HFUTClashBridgeApp:
         self._stop_event = threading.Event()
         self._console_opened_this_session = False
         self._last_auto_attempt_ts = 0.0
+        self._session_api_key = ""
 
         if sys.platform == "win32":
             try:
@@ -80,8 +81,8 @@ class HFUTClashBridgeApp:
 
         self.root = tk.Tk()
         self.root.title(APP_TITLE)
-        self.root.geometry("740x800")
-        self.root.minsize(660, 700)
+        self.root.geometry("760x820")
+        self.root.minsize(700, 720)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close_window)
         self._apply_window_icon()
         self._setup_macos_integration()
@@ -347,19 +348,25 @@ class HFUTClashBridgeApp:
         self.btn_save_upstream.pack(side=tk.LEFT, padx=(0, 4))
         ttk.Button(up_row, text="清空", command=self.on_clear_upstream_click).pack(side=tk.LEFT)
 
-        # 3. 核心操作按钮
-        btns = ttk.Frame(main)
-        btns.pack(fill=tk.X, pady=(0, 8))
+        # 3. 核心操作按钮（分两行防止窄窗体挤压隐藏按钮）
+        btns_row1 = ttk.Frame(main)
+        btns_row1.pack(fill=tk.X, pady=(0, 6))
 
-        self.btn_login = ttk.Button(btns, text="登录并生成 FlClash 链接", command=self.on_login_click)
+        self.btn_login = ttk.Button(btns_row1, text="登录并生成 FlClash 链接", command=self.on_login_click)
         self.btn_login.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
 
-        self.btn_import = ttk.Button(btns, text="一键导入 FlClash", command=self.import_into_flclash)
-        self.btn_import.pack(side=tk.LEFT, padx=(0, 6))
-        self.btn_cookie = ttk.Button(btns, text="手动粘贴 Cookie", command=self.on_manual_cookie_click)
-        self.btn_cookie.pack(side=tk.LEFT, padx=(0, 6))
-        self.btn_console = ttk.Button(btns, text="打开 Web 控制台", command=self.open_console)
-        self.btn_console.pack(side=tk.LEFT)
+        self.btn_import = ttk.Button(btns_row1, text="一键导入 FlClash", command=self.import_into_flclash)
+        self.btn_import.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        self.btn_cookie = ttk.Button(btns_row1, text="手动粘贴 Cookie", command=self.on_manual_cookie_click)
+        self.btn_cookie.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        btns_row2 = ttk.Frame(main)
+        btns_row2.pack(fill=tk.X, pady=(0, 8))
+
+        self.btn_clients = ttk.Button(btns_row2, text="一键配置 AI 客户端", command=self.open_client_config_dialog)
+        self.btn_clients.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        self.btn_console = ttk.Button(btns_row2, text="打开 Web 控制台", command=self.open_console)
+        self.btn_console.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         # 4. 订阅链接、AI 直连与 HTTPS 根证书卡片
         link_box = ttk.LabelFrame(main, text="FlClash 订阅 · AI 客户端直连 (/v1) · HTTPS 根证书", padding=10)
@@ -539,6 +546,29 @@ class HFUTClashBridgeApp:
         self.var_upstream.set("")
         self.on_apply_upstream_click()
 
+    def open_client_config_dialog(self) -> None:
+        from client_configurator import open_client_config_dialog
+
+        port = self._current_port()
+        ai_target = (self.config.get("ai_target_url") or "http://172.31.243.207").strip().rstrip("/")
+        options = [
+            ("本机网关直连 · 推荐（免 FlClash TUN，Node 客户端不超时）", f"http://127.0.0.1:{port}/v1"),
+            ("校内原址直连（仅当 FlClash 开启 TUN 模式时可用）", f"{ai_target}/v1"),
+        ]
+
+        def _remember(k: str) -> None:
+            self._session_api_key = k
+
+        open_client_config_dialog(
+            self.root,
+            backup_dir=self.data_dir / "client_backups",
+            endpoint_options=options,
+            initial_api_key=self._session_api_key,
+            on_api_key_used=_remember,
+            log_cb=self.log,
+            responsive_entry_binder=self._bind_responsive_entry,
+        )
+
     def _on_autostart_toggle(self) -> None:
         try:
             set_autostart(bool(self.var_autostart.get()))
@@ -612,6 +642,7 @@ class HFUTClashBridgeApp:
             upstream_sub_url=self.config.get("upstream_sub_url", ""),
             ai_target_url=self.config.get("ai_target_url", "http://172.31.243.207"),
             save_prefs_cb=self._on_prefs_from_web,
+            data_dir=self.data_dir,
         )
         host = "0.0.0.0" if allow_lan else "127.0.0.1"
         port = int(self.config.get("port", DEFAULT_PORT))
@@ -934,9 +965,12 @@ def main() -> None:
             import qrcode  # noqa: F401
             from PIL import ImageTk  # noqa: F401
             import auth_helper
+            import client_configurator
             from cert_manager import CertManager
             from clash_profiles import build_clash_yaml, merge_clash_yaml_with_campus
             from wrdvpn_cipher import aes_ecb_encrypt, wrd_decrypt_host, wrd_encrypt_host
+
+            assert len(client_configurator.ALL_CLIENT_IDS) == 7
 
             assert Path(certifi.where()).exists(), "certifi CA bundle missing"
             assert aes_ecb_encrypt("hello", "0123456789abcdef") == "Z0x+8454yr2c7JwSWCOmOQ=="

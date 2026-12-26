@@ -24,6 +24,7 @@ from aiohttp import (
     ClientOSError,
     ClientSession,
     ClientTimeout,
+    DummyCookieJar,
     ServerDisconnectedError,
     TCPConnector,
 )
@@ -36,6 +37,7 @@ from auth_helper import (
     resolve_webvpn_ip,
 )
 from cert_manager import CertManager
+from client_configurator import ClientConfigurator
 from clash_profiles import (
     build_clash_yaml,
     build_flclash_override_js,
@@ -350,6 +352,7 @@ class BridgeServer:
         upstream_sub_url: str = "",
         ai_target_url: str = "http://172.31.243.207",
         save_prefs_cb: Optional[Callable[[dict], None]] = None,
+        data_dir: Optional[Path] = None,
     ) -> None:
         self.get_cookie = get_cookie
         self.cert_manager = cert_manager
@@ -365,6 +368,7 @@ class BridgeServer:
         self.upstream_sub_url = (upstream_sub_url or "").strip()
         self.ai_target_url = (ai_target_url or "http://172.31.243.207").strip()
         self.save_prefs_cb = save_prefs_cb
+        self.data_dir = Path(data_dir) if data_dir else (Path.home() / ".config" / "HFUT-WebVPN-Clash")
 
         self.host = "127.0.0.1"
         self.port = 8790
@@ -675,8 +679,14 @@ class BridgeServer:
                     continue
                 req_headers[k] = v
 
-            req_headers["Cookie"] = f"{cookie}; {client_cookie}" if client_cookie else cookie
+            clean_client_cookie = "; ".join(
+                seg.strip()
+                for seg in client_cookie.split(";")
+                if seg.strip() and not seg.strip().split("=", 1)[0].strip().startswith("wengine_vpn_ticket")
+            )
+            req_headers["Cookie"] = f"{cookie}; {clean_client_cookie}" if clean_client_cookie else cookie
         else:
+            clean_client_cookie = ""
             cookie = ""
             real_ip = await asyncio.to_thread(resolve_real_ip, host, host)
             is_def = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
@@ -720,7 +730,7 @@ class BridgeServer:
                             new_ck = await self._try_refresh_cookie(cookie)
                             if new_ck:
                                 cookie = new_ck
-                                req_headers["Cookie"] = f"{cookie}; {client_cookie}" if client_cookie else cookie
+                                req_headers["Cookie"] = f"{cookie}; {clean_client_cookie}" if clean_client_cookie else cookie
                                 continue
                         await self._send_http_error(
                             stream, 401, "Unauthorized", "WebVPN 登录态已过期，请刷新或重新登录。"
@@ -980,24 +990,33 @@ class BridgeServer:
             return {"ok": False, "error": "尚未登录 WebVPN，请先登录获取 Cookie。"}
         t0 = time.monotonic()
         try:
-            async with self._session.get(
-                f"{WEBVPN_ORIGIN}/user/portal_groups",
-                headers={"Cookie": ck},
-                allow_redirects=False,
-                timeout=ClientTimeout(total=10),
-            ) as resp:
-                ms = int((time.monotonic() - t0) * 1000)
-                if resp.status == 200:
-                    data = await resp.json(content_type=None)
-                    groups = len(data.get("data") or [])
-                    return {
-                        "ok": True,
-                        "status": resp.status,
-                        "latency_ms": ms,
-                        "portal_groups": groups,
-                        "message": f"WebVPN 网关连通正常（{ms} ms，校内资源分组 {groups} 个）",
-                    }
-                return {"ok": False, "status": resp.status, "latency_ms": ms, "message": f"返回 HTTP {resp.status}"}
+            for attempt in range(2):
+                async with self._session.get(
+                    f"{WEBVPN_ORIGIN}/user/portal_groups",
+                    headers={"Cookie": ck},
+                    allow_redirects=False,
+                    timeout=ClientTimeout(total=10),
+                ) as resp:
+                    ms = int((time.monotonic() - t0) * 1000)
+                    loc = resp.headers.get("Location") or ""
+                    if is_webvpn_login_redirect(resp.status, loc) or (300 <= resp.status < 400 and attempt == 0):
+                        if attempt == 0:
+                            new_ck = await self._try_refresh_cookie(ck)
+                            if new_ck:
+                                ck = new_ck
+                                continue
+                    if resp.status == 200:
+                        data = await resp.json(content_type=None)
+                        groups = len(data.get("data") or [])
+                        return {
+                            "ok": True,
+                            "status": resp.status,
+                            "latency_ms": ms,
+                            "portal_groups": groups,
+                            "message": f"WebVPN 网关连通正常（{ms} ms，校内资源分组 {groups} 个）",
+                        }
+                    return {"ok": False, "status": resp.status, "latency_ms": ms, "message": f"返回 HTTP {resp.status}"}
+            return {"ok": False, "error": "WebVPN 登录态自动刷新未生效，请点击重新登录。"}
         except Exception as e:
             return {"ok": False, "error": str(e or type(e).__name__)}
 
@@ -1311,6 +1330,60 @@ class BridgeServer:
             )
             return False
 
+        if path == "/api/clients" and method == "GET":
+            cfg = ClientConfigurator(backup_dir=self.data_dir / "client_backups")
+            data = await asyncio.to_thread(cfg.detect_clients)
+            data["default_base_url"] = f"http://127.0.0.1:{self.port}/v1"
+            data["endpoint_options"] = [
+                {"label": "本机网关直连 · 推荐（免 FlClash TUN，Node 客户端永不超时）", "url": f"http://127.0.0.1:{self.port}/v1"},
+                {"label": "校内原址直连（仅当 FlClash 开启 TUN 模式时可用）", "url": f"{self.ai_target_url.rstrip('/')}/v1"},
+            ]
+            await self._send_simple_http(
+                stream, 200, "OK", json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
+            )
+            return False
+
+        if path == "/api/clients/apply" and method == "POST":
+            try:
+                req_data = json.loads(body.decode("utf-8") or "{}")
+            except Exception:
+                await self._send_http_error(stream, 400, "Bad Request", "JSON 请求体格式错误。")
+                return False
+            if not isinstance(req_data, dict):
+                await self._send_http_error(stream, 400, "Bad Request", "请求体须为 JSON 对象。")
+                return False
+            cfg = ClientConfigurator(backup_dir=self.data_dir / "client_backups")
+            try:
+                res = await asyncio.to_thread(
+                    cfg.configure_clients,
+                    api_key=str(req_data.get("api_key") or ""),
+                    base_url=str(req_data.get("base_url") or f"http://127.0.0.1:{self.port}/v1"),
+                    client_ids=req_data.get("clients") if isinstance(req_data.get("clients"), list) else None,
+                    default_model=str(req_data.get("default_model") or "DeepSeek-V4.1-Flash"),
+                    launch_external=bool(req_data.get("launch_external", True)) and _is_loopback_ip(peer_ip),
+                )
+            except ValueError as exc:
+                await self._send_http_error(stream, 400, "Bad Request", str(exc))
+                return False
+            await self._send_simple_http(
+                stream, 200, "OK", json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
+            )
+            return False
+
+        if path == "/api/clients/restore" and method == "POST":
+            try:
+                req_data = json.loads(body.decode("utf-8") or "{}")
+            except Exception:
+                await self._send_http_error(stream, 400, "Bad Request", "JSON 请求体格式错误。")
+                return False
+            cids = req_data.get("clients") if (isinstance(req_data, dict) and isinstance(req_data.get("clients"), list)) else None
+            cfg = ClientConfigurator(backup_dir=self.data_dir / "client_backups")
+            res = await asyncio.to_thread(cfg.restore_clients, cids)
+            await self._send_simple_http(
+                stream, 200, "OK", json.dumps(res, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
+            )
+            return False
+
         if path in ("/", "/console", "/tutorial") and self.console_html_path and self.console_html_path.exists():
             html = self.console_html_path.read_text(encoding="utf-8")
             links = self._current_links(host=eff_host, include_academic=acad)
@@ -1413,7 +1486,12 @@ class BridgeServer:
             socket_factory=make_physical_socket_factory(),
         )
         timeout = ClientTimeout(total=None, connect=8, sock_connect=6, sock_read=180)
-        self._session = ClientSession(connector=connector, timeout=timeout, trust_env=False)
+        self._session = ClientSession(
+            connector=connector,
+            timeout=timeout,
+            cookie_jar=DummyCookieJar(),
+            trust_env=False,
+        )
         self._server = await asyncio.start_server(self._handle_client, host, port)
         self._log(f"校园网本地网关已启动 (HTTP/HTTPS/SOCKS5 + Clash 订阅): http://{host}:{port}")
 

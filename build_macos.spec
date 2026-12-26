@@ -10,7 +10,7 @@ datas = [
     ("assets/old_charset.json", "assets"),
 ]
 binaries = []
-hiddenimports = ["PIL._tkinter_finder", "plistlib", "certifi", "qrcode", "yaml"]
+hiddenimports = ["PIL._tkinter_finder", "plistlib", "certifi", "qrcode", "yaml", "client_configurator"]
 
 for pkg in ("onnxruntime", "certifi", "cryptography"):
     d, b, h = collect_all(pkg)
@@ -62,8 +62,8 @@ app = BUNDLE(
     info_plist={
         "CFBundleDisplayName": "HFUT WebVPN Clash",
         "CFBundleName": "HFUT-WebVPN-Clash",
-        "CFBundleShortVersionString": "1.0.3",
-        "CFBundleVersion": "1.0.3",
+        "CFBundleShortVersionString": "1.0.4",
+        "CFBundleVersion": "1.0.4",
         "NSHighResolutionCapable": True,
     },
 )
