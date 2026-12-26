@@ -70,8 +70,11 @@ jobs:
         shell: pwsh
         run: |
           pyinstaller --noconfirm build_windows.spec
-          & .\dist\HFUT-WebVPN-Clash\HFUT-WebVPN-Clash.exe --smoke-test
-          if (!(Test-Path smoke_ok.txt)) { throw "Windows smoke test failed" }
+          $proc = Start-Process -FilePath ".\dist\HFUT-WebVPN-Clash\HFUT-WebVPN-Clash.exe" -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($proc.ExitCode -ne 0 -or !(Test-Path smoke_ok.txt)) {
+            if (Test-Path smoke_err.txt) { Get-Content smoke_err.txt }
+            throw "Windows smoke test failed (exit=$($proc.ExitCode))"
+          }
           Remove-Item smoke_ok.txt -Force
           New-Item -ItemType Directory -Force -Path release_assets | Out-Null
           Compress-Archive -Path dist\HFUT-WebVPN-Clash -DestinationPath release_assets\HFUT-WebVPN-Clash-Windows-x64.zip -CompressionLevel Optimal
