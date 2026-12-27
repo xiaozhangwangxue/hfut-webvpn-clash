@@ -46,12 +46,14 @@ python cli.py serve --host 127.0.0.1   # loopback only (pass 0.0.0.0 for LAN sha
 python cli.py links
 ```
 
-### AI Agent Safe Deployment Notes
+### AI Agent Safe Deployment Playbook
 
-- On Windows, prefer the prebuilt `HFUT-WebVPN-Clash-Setup-x64.exe` (or portable `.zip`). Do **not** run `pip install -r requirements.txt` on Python 3.15+ (`onnxruntime` currently supports Python 3.11–3.14).
-- In sandboxed environments where `%LOCALAPPDATA%` is not writable, set `HFUT_DATA_DIR=<writable-dir>` instead of overriding `LOCALAPPDATA`.
-- Always verify `/health`, `/v1/models`, and a `stream: true` `/v1/chat/completions` call return HTTP 200 **before** pointing a client at `http://127.0.0.1:8790/v1`, and never install a background config-guard script that fights a running client (restart DSH after updating `cordis.patch.yml`).
-- The gateway automatically bridges WebVPN `/chat/completions` `stream: true` requests via non-streaming fetch + `: keepalive` heartbeats + standard OpenAI SSE synthesis to prevent `malformed server-sent event JSON` truncation. Keep client models on `openai-completions` and `input: ["text"]` for text-only campus models.
+- **Always fetch `releases/latest`** (do not pin to an older tag link). On Windows, prefer the prebuilt `HFUT-WebVPN-Clash-Setup-x64.exe` (or portable `.zip`). If direct `github.com` asset downloads time out, use the GitHub API asset endpoint with `Accept: application/octet-stream` and verify SHA256 against the release `digest` / `SHA256SUMS.txt`.
+- **Python compatibility**: `onnxruntime` currently supports Python **3.11–3.14**. Do **not** run `pip install -r requirements.txt` on Python 3.15+, and avoid cross-version `pip --target` (which may skip dependencies such as `typing_extensions` or inherit restricted sandbox ACLs on Windows).
+- **Sandboxed data directory**: When `%LOCALAPPDATA%` is not writable, set `HFUT_DATA_DIR=<writable-dir>` instead of overriding `LOCALAPPDATA`. Pass `--host 127.0.0.1` to `cli.py serve` for loopback-only binding.
+- **Verify before editing, never install config guards**: Confirm `GET /health`, full `GET /v1/models`, and a `stream: true` `POST /v1/chat/completions` call all succeed **before** changing any client `baseURL`. If switching or restarting fails, roll back immediately. For clients like DeepSeek Harness (DSH) that overwrite `cordis.patch.yml` from memory on model switches, remind the user to restart the client—never run a background watchdog script that repeatedly rewrites their config.
+- **Protocol & modality**: Use OpenAI Chat Completions (`openai-completions` / `wire_api = "chat"`). The gateway bridges WebVPN `/chat/completions` `stream: true` requests via non-streaming fetch + 2s `: keepalive` heartbeats + standard SSE synthesis to avoid `malformed server-sent event JSON`. Keep text-only campus models declared as `input: ["text"]` to avoid HTTP 400 errors on image attachments.
+- **Honest verification & privacy**: Clearly state when checks ran only on the campus network (off-campus behavior still needs one test outside campus), and never share `.cookie`, `config.json`, or client credential files in diagnostic bundles.
 
 ## Testing & Building
 

@@ -49,8 +49,9 @@
   ```
 
 ### 2. Windows (x64)
-* **标准安装包（推荐）**：下载 `HFUT-WebVPN-Clash-Setup-x64.exe`，双击安装到 `%LOCALAPPDATA%\Programs\HFUT-WebVPN-Clash`（免管理员权限，可选创建桌面快捷方式与开机自启；覆盖升级不丢失本地配置）。
+* **标准安装包（推荐）**：下载 `HFUT-WebVPN-Clash-Setup-x64.exe`，双击安装到 `%LOCALAPPDATA%\Programs\HFUT-WebVPN-Clash`（免管理员权限，可选创建桌面快捷方式与开机自启；覆盖升级不丢失 `%LOCALAPPDATA%\HFUT-WebVPN-Clash` 中的配置与登录态）。
 * **绿色便携版**：下载 `HFUT-WebVPN-Clash-Windows-x64.zip`，解压后双击运行 `HFUT-WebVPN-Clash.exe`（支持最小化到系统托盘及开机自启）。
+* 如首次弹出 Windows SmartScreen「已保护你的电脑」（安装包无商业代码签名证书），点击**「更多信息」→「仍要运行」**即可。
 * 如访问 `https://` 校内站点，点击界面「一键信任根证书」即可自动写入当前用户受信任根证书存储（无需每次手动 `certutil`）。
 
 ### 3. Linux (x86_64)
@@ -75,13 +76,19 @@
 
 ## 命令行 / AI Agent 部署指南
 
+### 给普通用户的复制指令（直接发给 Codex / DSH / Claude Code / Antigravity）
+
+> 请阅读 `https://github.com/xiaozhangwangxue/hfut-webvpn-clash` 的 README「AI Agent 安全部署 Playbook」，按我的系统协助部署最新 Release（不要停留在旧版本链接）。Windows 优先引导我安装 `HFUT-WebVPN-Clash-Setup-x64.exe`；若必须用命令行无头运行，请先检查 Python 版本（需 `3.11–3.14`）并用 `HFUT_DATA_DIR` 隔离数据目录。**先启动网关并验证 `/health`、`/v1/models` 和一次完整的 `stream: true` 对话全部通过，再经我确认修改客户端配置；严禁部署任何自动覆写客户端配置的守护/守卫脚本。**
+
+### 命令行快速参考
+
 ```bash
 git clone https://github.com/xiaozhangwangxue/hfut-webvpn-clash.git
 cd hfut-webvpn-clash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# 1. 登录并保存加密凭据与 Cookie
+# 1. 登录并保存加密凭据与 Cookie（可用 HFUT_DATA_DIR 自定义数据目录）
 python cli.py login
 
 # 2. (可选) 信任本地 HTTPS Root CA
@@ -94,20 +101,43 @@ python cli.py serve
 python cli.py links
 ```
 
-### AI Agent 安全部署指南（给 Codex / DSH / Claude Code 等必读）
+### AI Agent 安全部署 Playbook（脱敏实战避坑清单）
 
-> 为避免出现“强装依赖破坏环境 / 停旧起新导致断连 / 配置守卫与客户端内存对抗 / 发截图报 400”等常见问题，AI Agent 部署时请严格遵循以下步骤：
+> 以下规则提炼自真实 Windows / DSH 部署排障经验，旨在彻底避免“依赖装坏环境 / 沙箱权限死锁 / 停旧起新断网 / 守卫脚本覆写用户配置 / 误发图片报 400”等事故。
 
-1. **Windows 优先直接用成品**：引导用户安装 `HFUT-WebVPN-Clash-Setup-x64.exe`（或绿色版 `.zip`），**不要**在用户的 **Python 3.15+** 环境里强行 `pip install` 源码（`onnxruntime` 当前仅支持 Python **3.11–3.14**）。无头源码部署前先确认 `python --version` 在 `3.11–3.14` 范围内。
-2. **沙箱环境用 `HFUT_DATA_DIR`**：若沙箱禁止写入 `%LOCALAPPDATA%`，请设置环境变量 `HFUT_DATA_DIR=<可写目录>`（**不要**篡改系统 `LOCALAPPDATA`）。
-3. **只监听本机时显式传 `--host 127.0.0.1`**：`cli.py serve --host 127.0.0.1` 会强制关闭局域网监听与令牌校验。
-4. **先验通再改配置，严禁写“配置守卫”脚本**：
-   - 修改任何 AI 客户端 `baseURL` 前，**必须先**确认 `GET http://127.0.0.1:8790/health`、`GET /v1/models` 和一次 `POST /v1/chat/completions`（`stream: true`）全部返回 HTTP 200；
-   - 重启/切换守护进程时，不要让客户端长时间指向空端口；
-   - 若 DeepSeek Harness（DSH）正在运行，修改 `~/.dsh/profiles/desktop/cordis.patch.yml` 后**请提醒用户重启 DSH**（防止内存里的旧地址回写磁盘），**严禁**私自安装每 5 秒强改配置的 watchdog 守卫脚本。
-5. **校内纯文本模型与协议选择**：
-   - 若发截图时报 `400 messages.content.type 参数非法，取值范围 ["text"]`，确保客户端模型配置中 `input` 为 `["text"]`（不要标 `image`；本项目 `configure-clients` 已默认写入 `["text"]`）；
-   - 客户端协议务必选 **OpenAI Chat Completions**（`/v1/chat/completions` 已内置 WebVPN 非流式拉取 + `: keepalive` 心跳 + 标准 SSE 桥接，规避 `malformed server-sent event JSON`；`/v1/responses` 流仍会被 WebVPN 截断）。
+1. **下载最新 Release（优先成品，兼容校园网下载）**
+   - 始终查 `releases/latest` 获取最新版本（**不要**死守用户粘贴的旧版 tag 链接）。
+   - Windows 普通用户**优先引导下载安装 `HFUT-WebVPN-Clash-Setup-x64.exe`**（或绿色版 `.zip`），避免为无 GUI 脚本折腾 Python 环境。
+   - 若直连 `github.com` 下载 Release 资产超时，可改走 GitHub API 资产接口（请求头带 `Accept: application/octet-stream`），并在下载后用返回的 `digest`（或 `SHA256SUMS.txt`）核对 SHA256。
+2. **源码 / 无头 CLI 环境检查（Python 3.15+ 避坑）**
+   - 当前 `onnxruntime` **最高仅支持 Python 3.14**；运行前务必先查 `python --version`，必须在 **`3.11–3.14`** 范围内。**严禁**在 Python 3.15+ 环境下强行 `pip install -r requirements.txt`。
+   - 若本机只有 Python 3.15+，可单独使用 Python 3.12 嵌入式包或独立虚拟环境（尽量使用与目标版本匹配的 Python 执行 `pip install`，**避免跨版本 `pip --target`**，否则 `typing_extensions` 等依赖可能被误判为已满足而漏装）。
+   - 若 `files.pythonhosted.org` DNS 解析失败，可临时改用国内 PyPI 镜像（如清华 TUNA）。
+   - Windows 受限沙箱下 `pip --target` 可能将临时目录的受限 ACL 权限带入目标包目录导致 `Access is denied`；遇到时改用常规用户目录/虚拟环境重装或直接改用官方 `Setup-x64.exe`。
+3. **沙箱与数据目录隔离**
+   - 若沙箱禁止写入系统 `%LOCALAPPDATA%`，请设置环境变量 **`HFUT_DATA_DIR=<可写目录>`**（如工作区内子目录），**不要**篡改系统 `LOCALAPPDATA`。
+   - 仅本机调用时显式传 `cli.py serve --host 127.0.0.1`（`v1.0.5+` 会强制关闭 `allow_lan` 并输出 `http://127.0.0.1:8790/v1`）。
+4. **严格的变更与回滚顺序（防止断连）**
+   - **先启动并完整验收，再修改任何客户端配置**：依次验证 `GET /health`、`GET /v1/models`（读取完整响应体，不要只截前几百字节导致 JSON 误判）、`POST /v1/chat/completions`（`stream: false` 与 `stream: true`，确认所有 SSE `data:` 块均为合法 JSON 且以 `[DONE]` 结束）全部通过。
+   - **禁止“先停旧服务、后起新服务”的危险空窗**：切换或重启代理进程时，若启动失败或被中断，**必须第一时间将客户端配置回滚至原可用地址**，绝不能让客户端指向无人监听的空端口。
+   - **严禁部署“配置守卫 / 自动改写地址”的 watchdog 脚本**：如 DeepSeek Harness（DSH）等客户端会在运行中切换模型时用内存里的旧配置覆写磁盘上的 `cordis.patch.yml`。正确做法是改完后**提醒用户重启客户端一次**使内存状态刷新，绝不要写后台脚本每几秒强行把用户改回直连的地址又改回去。
+5. **模型能力与协议声明**
+   - 若使用 `cli.py configure-clients` 或手工写入 DSH / Codex 等客户端，务必选择 **OpenAI Chat Completions**（`openai-completions` / `wire_api = "chat"`）。校内平台的 `/v1/responses` 流同样会被 WebVPN 截断。
+   - 校内部分模型仅支持纯文本，模型配置中请保持 **`input: ["text"]`**（不要标 `image`，否则发截图会触发 `400 messages.content.type`）。本项目 `v1.0.5+` 的 `configure-clients` 已默认写入 `["text"]`。
+6. **验收边界说明与隐私脱敏**
+   - **如实区分测试网络**：在校园网内测通 `127.0.0.1:8790` 只证明代理链和协议层正常，**不代表已实测脱离校园网**；务必提醒用户切换热点/校外网络后复测一次。
+   - **凭据与排障包脱敏**：严禁将学号、密码、Cookie、API Key 写入代码库或日志；若用户需要打包环境发给他人排查，务必提醒剔除 `.cookie`、`config.json`、`~/.dsh/.credentials.yaml` 等私密文件。
+
+### 常见问题排查（Troubleshooting）
+
+| 现象 / 报错 | 常见原因 | 解决办法 |
+| :--- | :--- | :--- |
+| 登录报 `WinError 1231`（不能访问网络位置） | `v1.0.4` 及更早版本在 Windows 多网卡（WSL / VMware / Hyper-V 等）环境下错配绑定了物理网卡 | 升级到 **`v1.0.5+`**（已用 `GetIpAddrTable` 精确匹配网卡并支持失败自动回退默认路由）；若仍报错请检查本机是否断网或开启异常代理 |
+| 客户端报 `Connection error`（校内也用不了） | 客户端 `baseURL` 仍指向 `127.0.0.1:8790/v1`，但本地网关未运行或已退出 | 启动网关确认 `/health` 返回 200；或暂时将客户端地址改回校内直连 |
+| 发截图报 `400 messages.content.type 参数非法，取值范围 ["text"]` | 纯文本模型被配置为支持图片输入（`input: [text, image]`） | 在客户端配置中去掉 `image`，仅保留 `["text"]`（`v1.0.5+` 一键配置已自动处理） |
+| 报 `malformed server-sent event JSON` | 校内 WebVPN 截断了长 SSE 流，或客户端误用了 `/v1/responses` 协议 | 升级到 **`v1.0.5+`**（已内置 `/chat/completions` 非流式拉取 + `: keepalive` + 标准 SSE 桥接），并确保客户端协议选 `openai-completions` |
+| 频繁跳 `HTTP 302` / 登录态失效 | 浏览器同时登录 WebVPN 可能顶掉旧票据；或使用了 `v1.0.3` 及更早版本 | 升级到 `v1.0.5+`，尽量避免在浏览器和网关间频繁重复登录同一账号 |
+| 改回校内直连后过几秒又被改回 `127.0.0.1` | 曾由 AI 或脚本安装过后台“配置守卫 / watchdog” | 结束后台守护进程、移除相关自启项并确认无脚本监控配置文件 |
 
 端到端验证命令：
 
