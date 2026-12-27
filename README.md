@@ -49,7 +49,8 @@
   ```
 
 ### 2. Windows (x64)
-* 下载 `HFUT-WebVPN-Clash-Windows-x64.zip`，解压后双击运行 `HFUT-WebVPN-Clash.exe`（支持最小化到系统托盘及开机自启）。
+* **标准安装包（推荐）**：下载 `HFUT-WebVPN-Clash-Setup-x64.exe`，双击安装到 `%LOCALAPPDATA%\Programs\HFUT-WebVPN-Clash`（免管理员权限，可选创建桌面快捷方式与开机自启；覆盖升级不丢失本地配置）。
+* **绿色便携版**：下载 `HFUT-WebVPN-Clash-Windows-x64.zip`，解压后双击运行 `HFUT-WebVPN-Clash.exe`（支持最小化到系统托盘及开机自启）。
 * 如访问 `https://` 校内站点，点击界面「一键信任根证书」即可自动写入当前用户受信任根证书存储（无需每次手动 `certutil`）。
 
 ### 3. Linux (x86_64)
@@ -116,6 +117,7 @@ curl -sS http://127.0.0.1:8790/v1/models -H "Authorization: Bearer <你的校内
 ├── cli.py               # 无头跨平台命令行入口
 ├── console.html         # 交互式 Web 控制台（融合订阅、AI /v1 直连、二维码、实时穿网日志与测速）
 ├── build_windows.spec   # PyInstaller Windows x64 打包配置
+├── installer.iss        # Inno Setup Windows 安装向导脚本
 ├── build_macos.spec     # PyInstaller macOS .app 打包配置
 ├── build_linux.spec     # PyInstaller Linux x86_64 打包配置
 ├── tests/               # 单元测试与端到端 Mock WebVPN 隧道测试

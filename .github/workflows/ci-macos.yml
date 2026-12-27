@@ -78,6 +78,29 @@ jobs:
           Remove-Item smoke_ok.txt -Force
           New-Item -ItemType Directory -Force -Path release_assets | Out-Null
           Compress-Archive -Path dist\HFUT-WebVPN-Clash -DestinationPath release_assets\HFUT-WebVPN-Clash-Windows-x64.zip -CompressionLevel Optimal
+      - name: Build Windows installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            throw "Inno Setup 6 (ISCC.exe) not found after install."
+          }
+          $appVer = if ($env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+.*)$') { $Matches[1] } else { "1.0.4" }
+          & $iscc "/DAppVersion=$appVer" installer.iss
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC.exe failed with exit code $LASTEXITCODE"
+          }
+          Copy-Item -Path "dist_installer\HFUT-WebVPN-Clash-Setup-x64.exe" -Destination "release_assets\HFUT-WebVPN-Clash-Setup-x64.exe" -Force
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:

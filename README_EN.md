@@ -23,7 +23,7 @@
 ## Downloads (Releases)
 
 Download the archive for your OS from [**Releases**](https://github.com/xiaozhangwangxue/hfut-webvpn-clash/releases):
-- **Windows (`x64`)**: `HFUT-WebVPN-Clash-Windows-x64.zip` — unzip and launch `HFUT-WebVPN-Clash.exe`
+- **Windows (`x64`)**: `HFUT-WebVPN-Clash-Setup-x64.exe` (recommended per-user installer, no admin required) or `HFUT-WebVPN-Clash-Windows-x64.zip` (portable archive — unzip and launch `HFUT-WebVPN-Clash.exe`)
 - **macOS (`Apple Silicon`)**: `HFUT-WebVPN-Clash-macOS-arm64.dmg` — drag `HFUT-WebVPN-Clash.app` to Applications (`xattr -cr /Applications/HFUT-WebVPN-Clash.app` if Gatekeeper prompts)
 - **Linux (`x86_64`)**: `HFUT-WebVPN-Clash-Linux-x86_64.tar.gz` — extract and run `./HFUT-WebVPN-Clash/HFUT-WebVPN-Clash`
 
@@ -51,6 +51,7 @@ python cli.py links
 ```bash
 python3 -m unittest discover -s tests -v
 pyinstaller --noconfirm build_macos.spec   # or build_windows.spec / build_linux.spec
+iscc installer.iss                         # build Windows Setup.exe (requires Inno Setup 6)
 ```
 
 ## Changelog
