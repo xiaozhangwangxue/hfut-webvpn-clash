@@ -143,10 +143,11 @@ curl -sS http://127.0.0.1:8790/v1/models -H "Authorization: Bearer <你的校内
 
 ## 版本更新说明 (Changelog)
 
-### 未发布（main）
-* **新增 Windows 标准安装向导（`Setup-x64.exe`）**：新增 `installer.iss` 并接入 GitHub Actions，保留绿色便携 `.zip` 的同时产出免管理员安装包 `HFUT-WebVPN-Clash-Setup-x64.exe`。
-* **新增 `HFUT_DATA_DIR` 环境变量支持与 CLI `--host` 修复**：沙箱/便携部署无需篡改 `LOCALAPPDATA`；`cli.py serve --host 127.0.0.1` 现在会强制关闭 `allow_lan` 并输出本机回环地址。
+### v1.0.5 (2026-12-27)
+* **修复 Windows 登录报 `WinError 1231`（不能访问网络位置）**：`get_lan_ip()` 补齐 Windows 默认路由探测分支，新增 `iphlpapi.GetIpAddrTable` 精确匹配同一网卡的 `if_index` 与 IPv4 地址（避免与 WSL/VMware/Hyper-V 虚拟网卡错配绑定）；物理网卡绑定直连失败时自动回退系统默认路由重试。
+* **新增 Windows 标准安装向导（`HFUT-WebVPN-Clash-Setup-x64.exe`）**：新增 `installer.iss` 并接入 GitHub Actions，保留绿色便携 `.zip` 的同时产出免管理员安装包（程序与数据目录分离，覆盖升级不丢配置）。
 * **新增 `/chat/completions` SSE 流式桥接与心跳**：对走 WebVPN 的 `stream: true` 请求自动转为上游非流式拉取 + 2 秒 `: keepalive` 心跳 + 标准 SSE 事件合成，规避校内 WebVPN 截断 SSE 导致的 `malformed server-sent event JSON`。
+* **新增 `HFUT_DATA_DIR` 环境变量支持与 CLI `--host` 修复**：沙箱/便携部署无需篡改 `LOCALAPPDATA`；`cli.py serve --host 127.0.0.1` 现在会强制关闭 `allow_lan` 并输出本机回环地址。
 * **修复 DSH 模型 `input` 能力声明 & 补充 AI Agent 安全部署指南**：`configure-clients` 写入 DeepSeek Harness 时显式声明 `input: ["text"]`（避免发截图触发 400），并补充 Windows 优先成品、Python 3.11–3.14 限制、先验通再改配置与禁止强装配置守卫等指引。
 
 ### v1.0.4 (2026-12-26)

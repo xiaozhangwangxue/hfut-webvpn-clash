@@ -63,6 +63,12 @@ iscc installer.iss                         # build Windows Setup.exe (requires I
 
 ## Changelog
 
+### v1.0.5 (2026-12-27)
+* **Fix Windows `WinError 1231` (`WSAENETUNREACH`) Login Failure**: Added Windows default-route IPv4 probing in `get_lan_ip()` and `iphlpapi.GetIpAddrTable` matching so `if_index` and `local_ip` always come from the same physical adapter (never virtual WSL/VMware/Hyper-V NICs), with automatic fallback to unbound default routing when physical binding fails.
+* **Add Windows Installer (`HFUT-WebVPN-Clash-Setup-x64.exe`)**: Added `installer.iss` (per-user, no admin required, separates program dir from `%LOCALAPPDATA%` data dir) to CI releases alongside the portable `.zip`.
+* **Add `/chat/completions` SSE Stream Bridge**: Bridges WebVPN `stream: true` requests via non-streaming upstream fetch + 2s `: keepalive` heartbeats + standard OpenAI SSE synthesis to prevent `malformed server-sent event JSON` truncation.
+* **Add `HFUT_DATA_DIR`, Fix CLI `--host` Loopback Binding & Update Agent Guide**: Sandbox-friendly data dir override, explicit `--host 127.0.0.1` disables `allow_lan`, DSH model config explicitly sets `input: ["text"]`, and added AI Agent safe-deployment notes.
+
 ### v1.0.4 (2026-12-26)
 * **Fix WebVPN `HTTP 302` CookieJar Poisoning**: Enabled `DummyCookieJar()` in `aiohttp.ClientSession`, stripped client `wengine_vpn_ticket*` cookies on forward, and added automatic 302 cookie-refresh retry in `/api/probe`.
 * **Fix macOS Button Click Unresponsiveness**: Switched macOS builds to Python 3.14 + Tcl/Tk `9.0.5`, reorganized main action buttons into two non-crushed rows, and added `SubjectKeyIdentifier` / `AuthorityKeyIdentifier` X509 extensions to generated leaf certificates for strict OpenSSL verification.
