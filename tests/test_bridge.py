@@ -666,6 +666,24 @@ class TestCampusBridge(unittest.TestCase):
         self.assertEqual(cli.resolve_serve_binding("", {"allow_lan": False}), ("127.0.0.1", False))
         self.assertEqual(cli.resolve_serve_binding("", {"allow_lan": True}), ("0.0.0.0", True))
 
+    def test_fetch_cookie_falls_back_when_physical_bind_fails(self):
+        from unittest.mock import patch
+
+        calls = []
+
+        async def _fake_mode(**kwargs):
+            calls.append(kwargs["use_physical_bind"])
+            if kwargs["use_physical_bind"]:
+                raise RuntimeError("连接 WebVPN 网关失败: Cannot connect to host webvpn.hfut.edu.cn:443 [WinError 1231]")
+            return "wengine_vpn_ticketwebvpn_hfut_edu_cn=FALLBACK_OK"
+
+        with patch.object(auth_helper, "resolve_webvpn_ip", return_value="120.209.180.217"), patch.object(
+            auth_helper, "_fetch_webvpn_cookie_with_mode", side_effect=_fake_mode
+        ):
+            ck = asyncio.run(auth_helper._fetch_webvpn_cookie_async("u", "p", 1, lambda _m: None))
+        self.assertEqual(ck, "wengine_vpn_ticketwebvpn_hfut_edu_cn=FALLBACK_OK")
+        self.assertEqual(calls, [True, False])
+
     def test_sse_bridge_events_and_end_to_end(self):
         events = bridge_server.build_sse_events(
             {

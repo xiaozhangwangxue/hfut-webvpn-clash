@@ -152,6 +152,25 @@ def get_lan_ip(force_refresh: bool = False) -> str:
         except Exception:
             pass
 
+    elif sys.platform == "win32":
+        # Windows 下优先用默认路由探测真实出口 IPv4，避免 gethostname() 返回 VMware/WSL/Hyper-V 虚拟网卡 IP。
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("223.5.5.5", 80))
+            ip = s.getsockname()[0]
+            s.close()
+            if _is_usable_lan(ip):
+                detected = ip
+        except Exception:
+            pass
+        if not detected:
+            try:
+                best_ip = _win32_best_ipv4_for_dest(WEBVPN_DEFAULT_IP)
+                if best_ip and _is_usable_lan(best_ip):
+                    detected = best_ip
+            except Exception:
+                pass
+
     if not detected:
         try:
             for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
@@ -212,6 +231,65 @@ def _is_loopback_target(host: str) -> bool:
         return ip_obj.is_loopback or ip_obj.is_unspecified
     except ValueError:
         return False
+
+
+def _win32_ipv4_for_ifindex(target_if_index: int) -> str:
+    """在 Windows 上通过 iphlpapi.GetIpAddrTable 精确查找指定网卡序号对应的可用 IPv4 地址。"""
+    if sys.platform != "win32" or target_if_index <= 0:
+        return ""
+    try:
+        iphlpapi = ctypes.windll.iphlpapi
+        size = ctypes.wintypes.ULONG(0)
+        iphlpapi.GetIpAddrTable(None, ctypes.byref(size), False)
+        if size.value < 4 or size.value > 1024 * 1024:
+            return ""
+        buf = ctypes.create_string_buffer(size.value)
+        if iphlpapi.GetIpAddrTable(buf, ctypes.byref(size), False) != 0:
+            return ""
+        raw = buf.raw[: size.value]
+        num_entries = struct.unpack_from("<I", raw, 0)[0]
+        # MIB_IPADDRROW 固定 24 字节: dwAddr(4), dwIndex(4), dwMask(4), dwBCast(4), dwReasm(4), unused1(2), wType(2)
+        for i in range(num_entries):
+            off = 4 + i * 24
+            if off + 24 > len(raw):
+                break
+            addr_bytes = raw[off : off + 4]
+            row_idx = struct.unpack_from("<I", raw, off + 4)[0]
+            w_type = struct.unpack_from("<H", raw, off + 22)[0]
+            if row_idx != target_if_index:
+                continue
+            # 跳过已删除 (0x40) / 已断开 (0x08) / 临时 (0x80) 地址
+            if w_type & (0x0040 | 0x0008 | 0x0080):
+                continue
+            ip_str = socket.inet_ntoa(addr_bytes)
+            try:
+                ip_obj = ipaddress.ip_address(ip_str)
+                if (
+                    ip_obj.version == 4
+                    and not ip_obj.is_loopback
+                    and not ip_obj.is_link_local
+                    and not ip_obj.is_unspecified
+                    and ip_obj not in ipaddress.ip_network("198.18.0.0/15")
+                ):
+                    return ip_str
+            except ValueError:
+                continue
+    except Exception:
+        pass
+    return ""
+
+
+def _win32_best_ipv4_for_dest(dest_ip: str) -> str:
+    if sys.platform != "win32":
+        return ""
+    try:
+        dest_u32 = struct.unpack("<I", socket.inet_aton(dest_ip))[0]
+        best_idx = ctypes.wintypes.DWORD(0)
+        if ctypes.windll.iphlpapi.GetBestInterface(dest_u32, ctypes.byref(best_idx)) == 0:
+            return _win32_ipv4_for_ifindex(int(best_idx.value))
+    except Exception:
+        pass
+    return ""
 
 
 def get_physical_if_info(force_refresh: bool = False) -> tuple[str, int, str]:
@@ -278,11 +356,18 @@ def get_physical_if_info(force_refresh: bool = False) -> tuple[str, int, str]:
                 if_index = 0
 
     elif sys.platform == "win32":
+        # 严格保持 if_index 与 local_ip 来自同一张网卡；若匹配不到可用物理 IPv4（如 TUN 接管），
+        # 置空 local_ip 与 if_index，避免误绑错网卡导致 WinError 1231 (WSAENETUNREACH)。
+        local_ip = ""
         try:
             dest_u32 = struct.unpack("<I", socket.inet_aton(WEBVPN_DEFAULT_IP))[0]
             best_idx = ctypes.wintypes.DWORD(0)
             if ctypes.windll.iphlpapi.GetBestInterface(dest_u32, ctypes.byref(best_idx)) == 0:
-                if_index = int(best_idx.value)
+                cand_idx = int(best_idx.value)
+                matched_ip = _win32_ipv4_for_ifindex(cand_idx)
+                if matched_ip:
+                    if_index = cand_idx
+                    local_ip = matched_ip
         except Exception:
             pass
 
@@ -314,13 +399,14 @@ def bind_socket_physical(sock: socket.socket, remote_host: str = "") -> None:
             if not bound and sock.family == socket.AF_INET and local_ip and not _is_loopback_target(local_ip):
                 sock.bind((local_ip, 0))
         elif sys.platform == "win32" and sock.family == socket.AF_INET:
-            if if_index > 0:
+            # 仅当 GetBestInterface 与 GetIpAddrTable 精确匹配到同一可用 IPv4 物理网卡时才绑定，
+            # 否则交给 Windows 默认路由栈处理，避免 WinError 1231（不能访问网络位置）。
+            if if_index > 0 and local_ip and not _is_loopback_target(local_ip):
                 try:
                     sock.setsockopt(socket.IPPROTO_IP, 31, struct.pack("!I", if_index))  # IP_UNICAST_IF
+                    sock.bind((local_ip, 0))
                 except OSError:
                     pass
-            if local_ip and not _is_loopback_target(local_ip):
-                sock.bind((local_ip, 0))
     except OSError:
         pass
 
@@ -352,23 +438,27 @@ async def open_physical_connection(
         raise OSError(f"无法解析地址: {host}:{port}")
 
     last_exc: Optional[BaseException] = None
-    for family, socktype, proto, _, sockaddr in infos:
-        sock = socket.socket(family=family, type=socktype, proto=proto)
-        try:
-            sock.setblocking(False)
-            bind_socket_physical(sock, str(sockaddr[0]))
-            await asyncio.wait_for(loop.sock_connect(sock, sockaddr), timeout=timeout)
-            return await asyncio.open_connection(
-                sock=sock,
-                ssl=ssl_ctx,
-                server_hostname=server_hostname if ssl_ctx is not None else None,
-            )
-        except BaseException as exc:
-            last_exc = exc
+    for try_physical in (True, False):
+        for family, socktype, proto, _, sockaddr in infos:
+            sock = socket.socket(family=family, type=socktype, proto=proto)
             try:
-                sock.close()
-            except OSError:
-                pass
+                sock.setblocking(False)
+                if try_physical:
+                    bind_socket_physical(sock, str(sockaddr[0]))
+                await asyncio.wait_for(loop.sock_connect(sock, sockaddr), timeout=timeout)
+                return await asyncio.open_connection(
+                    sock=sock,
+                    ssl=ssl_ctx,
+                    server_hostname=server_hostname if ssl_ctx is not None else None,
+                )
+            except BaseException as exc:
+                last_exc = exc
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+        if not try_physical:
+            break
     if last_exc:
         raise last_exc
     raise OSError(f"连接失败: {host}:{port}")
@@ -737,16 +827,61 @@ async def _fetch_webvpn_cookie_async(
 ) -> str:
     webvpn_ip = await asyncio.to_thread(resolve_webvpn_ip)
     ssl_ctx = ssl.create_default_context(cafile=certifi.where())
-    connector = aiohttp.TCPConnector(
-        ssl=ssl_ctx,
-        force_close=False,
-        resolver=DirectWebVPNResolver(webvpn_ip),
-        socket_factory=make_physical_socket_factory(),
-    )
-    timeout = aiohttp.ClientTimeout(total=35, connect=10)
     ua_headers = {
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
+    try:
+        return await _fetch_webvpn_cookie_with_mode(
+            username=username,
+            password=password,
+            max_attempts=max_attempts,
+            log=log,
+            webvpn_ip=webvpn_ip,
+            ssl_ctx=ssl_ctx,
+            ua_headers=ua_headers,
+            use_physical_bind=True,
+        )
+    except RuntimeError as e:
+        msg = str(e)
+        if "连接 WebVPN 网关失败" in msg:
+            log("物理网卡绑定直连 WebVPN 失败，正在自动回退系统默认路由重试...")
+            try:
+                return await _fetch_webvpn_cookie_with_mode(
+                    username=username,
+                    password=password,
+                    max_attempts=max_attempts,
+                    log=log,
+                    webvpn_ip=webvpn_ip,
+                    ssl_ctx=ssl_ctx,
+                    ua_headers=ua_headers,
+                    use_physical_bind=False,
+                )
+            except RuntimeError as e2:
+                raise RuntimeError(
+                    f"{e2}\n提示：请检查当前网络是否正常（或关闭异常代理/虚拟网卡后重试），也可改用「手动粘贴 Cookie」。"
+                ) from e2
+        raise
+
+
+async def _fetch_webvpn_cookie_with_mode(
+    username: str,
+    password: str,
+    max_attempts: int,
+    log: Callable[[str], None],
+    webvpn_ip: str,
+    ssl_ctx: ssl.SSLContext,
+    ua_headers: dict[str, str],
+    use_physical_bind: bool = True,
+) -> str:
+    connector_kwargs: dict = {
+        "ssl": ssl_ctx,
+        "force_close": False,
+        "resolver": DirectWebVPNResolver(webvpn_ip),
+    }
+    if use_physical_bind:
+        connector_kwargs["socket_factory"] = make_physical_socket_factory()
+    connector = aiohttp.TCPConnector(**connector_kwargs)
+    timeout = aiohttp.ClientTimeout(total=35, connect=10)
 
     async with aiohttp.ClientSession(connector=connector, timeout=timeout, headers=ua_headers, trust_env=False) as session:
         # 必须通过 WebVPN 自身引导并代理 /http/<cas>/cas/login 流程（直接直连 cas.hfut.edu.cn 换票会导致部分校内网段/端口超时）
