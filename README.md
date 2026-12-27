@@ -173,6 +173,9 @@ curl -sS http://127.0.0.1:8790/v1/models -H "Authorization: Bearer <你的校内
 
 ## 版本更新说明 (Changelog)
 
+### v1.0.6 (2026-12-27)
+* **彻底修复 Windows 端每 5 秒闪黑框 cmd 窗口**：Web 控制台每 5 秒轮询状态触发 `cert_manager.is_ca_trusted()` 调用 `certutil.exe` 且未传 `CREATE_NO_WINDOW`。现已优先改用 Windows 原生 `ssl.enum_certificates("ROOT")` 内存检测（零子进程、零弹窗），并将缓存 TTL 提至 30 秒，同时为所有 `certutil` 回退与安装调用加上 `CREATE_NO_WINDOW` + `SW_HIDE`。
+
 ### v1.0.5 (2026-12-27)
 * **修复 Windows 登录报 `WinError 1231`（不能访问网络位置）**：`get_lan_ip()` 补齐 Windows 默认路由探测分支，新增 `iphlpapi.GetIpAddrTable` 精确匹配同一网卡的 `if_index` 与 IPv4 地址（避免与 WSL/VMware/Hyper-V 虚拟网卡错配绑定）；物理网卡绑定直连失败时自动回退系统默认路由重试。
 * **新增 Windows 标准安装向导（`HFUT-WebVPN-Clash-Setup-x64.exe`）**：新增 `installer.iss` 并接入 GitHub Actions，保留绿色便携 `.zip` 的同时产出免管理员安装包（程序与数据目录分离，覆盖升级不丢配置）。

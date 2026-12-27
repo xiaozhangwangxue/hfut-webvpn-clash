@@ -24,6 +24,20 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 CA_COMMON_NAME = "HFUT WebVPN Clash Root CA"
 
 
+def _hidden_subprocess_kwargs() -> dict:
+    """在 Windows GUI (console=False) 下隐藏子进程黑框控制台窗口。"""
+    if sys.platform != "win32":
+        return {}
+    kwargs: dict = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    startupinfo_cls = getattr(subprocess, "STARTUPINFO", None)
+    if startupinfo_cls is not None:
+        si = startupinfo_cls()
+        si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0x00000001)
+        si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+        kwargs["startupinfo"] = si
+    return kwargs
+
+
 class CertManager:
     def __init__(self, certs_dir: Path, max_cache: int = 256) -> None:
         self.certs_dir = certs_dir
@@ -213,7 +227,7 @@ class CertManager:
         import time
 
         now = time.monotonic()
-        if not force_refresh and self._trust_cache and (now - self._trust_cache[0]) < 5.0:
+        if not force_refresh and self._trust_cache and (now - self._trust_cache[0]) < 30.0:
             return self._trust_cache[1]
         trusted = False
         if sys.platform == "darwin":
@@ -228,16 +242,29 @@ class CertManager:
             except Exception:
                 trusted = False
         elif sys.platform == "win32":
-            try:
-                r = subprocess.run(
-                    ["certutil", "-user", "-verifystore", "Root", CA_COMMON_NAME],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
-                trusted = r.returncode == 0
-            except Exception:
-                trusted = False
+            # 优先直接读取 Windows 系统 ROOT 证书存储（纯内存 API，零子进程、绝不弹 cmd 窗口）。
+            enum_certs = getattr(ssl, "enum_certificates", None)
+            if callable(enum_certs):
+                try:
+                    ca_der = self._ca_cert.public_bytes(serialization.Encoding.DER)
+                    for cert_bytes, encoding_type, _trust in enum_certs("ROOT"):
+                        if encoding_type == "x509_asn" and cert_bytes == ca_der:
+                            trusted = True
+                            break
+                except Exception:
+                    trusted = False
+            if not trusted:
+                try:
+                    r = subprocess.run(
+                        ["certutil", "-user", "-verifystore", "Root", CA_COMMON_NAME],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        **_hidden_subprocess_kwargs(),
+                    )
+                    trusted = r.returncode == 0
+                except Exception:
+                    trusted = False
         self._trust_cache = (now, trusted)
         return trusted
 
@@ -262,6 +289,7 @@ class CertManager:
                 capture_output=True,
                 text=True,
                 timeout=30,
+                **_hidden_subprocess_kwargs(),
             )
             if r.returncode == 0:
                 return True, "已将根证书安装到当前 Windows 用户的受信任根证书颁发机构。"

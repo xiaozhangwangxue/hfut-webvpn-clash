@@ -684,6 +684,36 @@ class TestCampusBridge(unittest.TestCase):
         self.assertEqual(ck, "wengine_vpn_ticketwebvpn_hfut_edu_cn=FALLBACK_OK")
         self.assertEqual(calls, [True, False])
 
+    def test_win32_cert_trust_avoids_cmd_flash(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cm = cert_manager.CertManager(Path(tmp))
+            with patch.object(cert_manager.sys, "platform", "win32"):
+                kw = cert_manager._hidden_subprocess_kwargs()
+                self.assertEqual(kw.get("creationflags"), getattr(cert_manager.subprocess, "CREATE_NO_WINDOW", 0x08000000))
+
+                from cryptography.hazmat.primitives import serialization
+
+                ca_der = cm._ca_cert.public_bytes(serialization.Encoding.DER)
+                with patch.object(cert_manager.ssl, "enum_certificates", create=True, return_value=[(ca_der, "x509_asn", True)]), patch.object(
+                    cert_manager.subprocess, "run"
+                ) as mock_run:
+                    self.assertTrue(cm.is_ca_trusted(force_refresh=True))
+                    mock_run.assert_not_called()
+
+                # When not found in enum_certificates, fallback certutil must pass CREATE_NO_WINDOW
+                fake_res = type("R", (), {"returncode": 1})()
+                with patch.object(cert_manager.ssl, "enum_certificates", create=True, return_value=[]), patch.object(
+                    cert_manager.subprocess, "run", return_value=fake_res
+                ) as mock_run:
+                    self.assertFalse(cm.is_ca_trusted(force_refresh=True))
+                    mock_run.assert_called_once()
+                    self.assertEqual(
+                        mock_run.call_args.kwargs.get("creationflags"),
+                        getattr(cert_manager.subprocess, "CREATE_NO_WINDOW", 0x08000000),
+                    )
+
     def test_sse_bridge_events_and_end_to_end(self):
         events = bridge_server.build_sse_events(
             {

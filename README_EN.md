@@ -65,6 +65,9 @@ iscc installer.iss                         # build Windows Setup.exe (requires I
 
 ## Changelog
 
+### v1.0.6 (2026-12-27)
+* **Fix flashing CMD windows on Windows**: `cert_manager.is_ca_trusted()` previously spawned `certutil.exe` without `CREATE_NO_WINDOW` on every 5-second console poll. Now uses in-memory `ssl.enum_certificates("ROOT")` first (zero subprocess), extends cache TTL to 30s, and passes `CREATE_NO_WINDOW` + `SW_HIDE` to all Windows `certutil` invocations.
+
 ### v1.0.5 (2026-12-27)
 * **Fix Windows `WinError 1231` (`WSAENETUNREACH`) Login Failure**: Added Windows default-route IPv4 probing in `get_lan_ip()` and `iphlpapi.GetIpAddrTable` matching so `if_index` and `local_ip` always come from the same physical adapter (never virtual WSL/VMware/Hyper-V NICs), with automatic fallback to unbound default routing when physical binding fails.
 * **Add Windows Installer (`HFUT-WebVPN-Clash-Setup-x64.exe`)**: Added `installer.iss` (per-user, no admin required, separates program dir from `%LOCALAPPDATA%` data dir) to CI releases alongside the portable `.zip`.
