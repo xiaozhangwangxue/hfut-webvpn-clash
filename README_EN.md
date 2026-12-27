@@ -42,9 +42,16 @@ Headless CLI:
 ```bash
 python cli.py login
 python cli.py trust-ca
-python cli.py serve
+python cli.py serve --host 127.0.0.1   # loopback only (pass 0.0.0.0 for LAN sharing)
 python cli.py links
 ```
+
+### AI Agent Safe Deployment Notes
+
+- On Windows, prefer the prebuilt `HFUT-WebVPN-Clash-Setup-x64.exe` (or portable `.zip`). Do **not** run `pip install -r requirements.txt` on Python 3.15+ (`onnxruntime` currently supports Python 3.11–3.14).
+- In sandboxed environments where `%LOCALAPPDATA%` is not writable, set `HFUT_DATA_DIR=<writable-dir>` instead of overriding `LOCALAPPDATA`.
+- Always verify `/health`, `/v1/models`, and a `stream: true` `/v1/chat/completions` call return HTTP 200 **before** pointing a client at `http://127.0.0.1:8790/v1`, and never install a background config-guard script that fights a running client (restart DSH after updating `cordis.patch.yml`).
+- The gateway automatically bridges WebVPN `/chat/completions` `stream: true` requests via non-streaming fetch + `: keepalive` heartbeats + standard OpenAI SSE synthesis to prevent `malformed server-sent event JSON` truncation. Keep client models on `openai-completions` and `input: ["text"]` for text-only campus models.
 
 ## Testing & Building
 

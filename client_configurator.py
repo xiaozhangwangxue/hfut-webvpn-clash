@@ -560,7 +560,7 @@ class ClientConfigurator:
                 loaded = yaml.safe_load(patch_path.read_text(encoding="utf-8"))
                 if isinstance(loaded, list):
                     items = loaded
-            model_list = [{"id": m, "name": m} for m in HFUT_MODELS]
+            model_list = [{"id": m, "name": m, "input": ["text"]} for m in HFUT_MODELS]
 
             def _upsert_patch(pid: str, pkg_name: str, builder) -> None:
                 for entry in items:
@@ -615,7 +615,10 @@ class ClientConfigurator:
             return {
                 "id": client_id,
                 "ok": True,
-                "message": f"已写入 {patch_path} 与 0600 凭据文件 {creds_path}",
+                "message": (
+                    f"已写入 {patch_path} 与 0600 凭据文件 {creds_path}"
+                    "（模型已标注仅支持 text 输入；若 DSH 正在运行请重启一次，避免内存旧配置回写）"
+                ),
             }
 
         if client_id == "zcode":

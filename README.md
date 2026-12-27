@@ -87,12 +87,27 @@ python cli.py login
 # 2. (可选) 信任本地 HTTPS Root CA
 python cli.py trust-ca
 
-# 3. 启动网关与 Clash 订阅服务 (默认 0.0.0.0:8790)
+# 3. 启动网关与 Clash 订阅服务 (默认 127.0.0.1:8790；如需局域网共享请传 --host 0.0.0.0)
 python cli.py serve
 
 # 4. 查看可导入的 FlClash / Clash / PAC / AI 接口链接
 python cli.py links
 ```
+
+### AI Agent 安全部署指南（给 Codex / DSH / Claude Code 等必读）
+
+> 为避免出现“强装依赖破坏环境 / 停旧起新导致断连 / 配置守卫与客户端内存对抗 / 发截图报 400”等常见问题，AI Agent 部署时请严格遵循以下步骤：
+
+1. **Windows 优先直接用成品**：引导用户安装 `HFUT-WebVPN-Clash-Setup-x64.exe`（或绿色版 `.zip`），**不要**在用户的 **Python 3.15+** 环境里强行 `pip install` 源码（`onnxruntime` 当前仅支持 Python **3.11–3.14**）。无头源码部署前先确认 `python --version` 在 `3.11–3.14` 范围内。
+2. **沙箱环境用 `HFUT_DATA_DIR`**：若沙箱禁止写入 `%LOCALAPPDATA%`，请设置环境变量 `HFUT_DATA_DIR=<可写目录>`（**不要**篡改系统 `LOCALAPPDATA`）。
+3. **只监听本机时显式传 `--host 127.0.0.1`**：`cli.py serve --host 127.0.0.1` 会强制关闭局域网监听与令牌校验。
+4. **先验通再改配置，严禁写“配置守卫”脚本**：
+   - 修改任何 AI 客户端 `baseURL` 前，**必须先**确认 `GET http://127.0.0.1:8790/health`、`GET /v1/models` 和一次 `POST /v1/chat/completions`（`stream: true`）全部返回 HTTP 200；
+   - 重启/切换守护进程时，不要让客户端长时间指向空端口；
+   - 若 DeepSeek Harness（DSH）正在运行，修改 `~/.dsh/profiles/desktop/cordis.patch.yml` 后**请提醒用户重启 DSH**（防止内存里的旧地址回写磁盘），**严禁**私自安装每 5 秒强改配置的 watchdog 守卫脚本。
+5. **校内纯文本模型与协议选择**：
+   - 若发截图时报 `400 messages.content.type 参数非法，取值范围 ["text"]`，确保客户端模型配置中 `input` 为 `["text"]`（不要标 `image`；本项目 `configure-clients` 已默认写入 `["text"]`）；
+   - 客户端协议务必选 **OpenAI Chat Completions**（`/v1/chat/completions` 已内置 WebVPN 非流式拉取 + `: keepalive` 心跳 + 标准 SSE 桥接，规避 `malformed server-sent event JSON`；`/v1/responses` 流仍会被 WebVPN 截断）。
 
 端到端验证命令：
 
@@ -127,6 +142,12 @@ curl -sS http://127.0.0.1:8790/v1/models -H "Authorization: Bearer <你的校内
 ---
 
 ## 版本更新说明 (Changelog)
+
+### 未发布（main）
+* **新增 Windows 标准安装向导（`Setup-x64.exe`）**：新增 `installer.iss` 并接入 GitHub Actions，保留绿色便携 `.zip` 的同时产出免管理员安装包 `HFUT-WebVPN-Clash-Setup-x64.exe`。
+* **新增 `HFUT_DATA_DIR` 环境变量支持与 CLI `--host` 修复**：沙箱/便携部署无需篡改 `LOCALAPPDATA`；`cli.py serve --host 127.0.0.1` 现在会强制关闭 `allow_lan` 并输出本机回环地址。
+* **新增 `/chat/completions` SSE 流式桥接与心跳**：对走 WebVPN 的 `stream: true` 请求自动转为上游非流式拉取 + 2 秒 `: keepalive` 心跳 + 标准 SSE 事件合成，规避校内 WebVPN 截断 SSE 导致的 `malformed server-sent event JSON`。
+* **修复 DSH 模型 `input` 能力声明 & 补充 AI Agent 安全部署指南**：`configure-clients` 写入 DeepSeek Harness 时显式声明 `input: ["text"]`（避免发截图触发 400），并补充 Windows 优先成品、Python 3.11–3.14 限制、先验通再改配置与禁止强装配置守卫等指引。
 
 ### v1.0.4 (2026-12-26)
 * **修复 WebVPN `HTTP 302` 死循环 Bug**：显式为 `aiohttp.ClientSession` 启用 `DummyCookieJar()`，防止 302 响应下发的失效 `wengine_vpn_ticket` 污染连接池；转发时剥离客户端旧票据，并在 `/api/probe` 遇 302 时自动单飞刷新重试。

@@ -39,6 +39,19 @@ from clash_profiles import build_import_links
 DEFAULT_PORT = 8790
 
 
+def resolve_serve_binding(host_arg: str, cfg: dict) -> tuple[str, bool]:
+    """根据 --host 参数与配置决定实际监听地址和 allow_lan 开关。
+
+    显式传 --host 127.0.0.1 / localhost / ::1 时必须强制关闭 allow_lan，
+    避免配置文件里保存的 allow_lan=True 导致仍对外暴露或打印局域网地址。
+    """
+    explicit = (host_arg or "").strip()
+    if explicit:
+        return explicit, explicit == "0.0.0.0"
+    allow_lan = bool(cfg.get("allow_lan", False))
+    return ("0.0.0.0" if allow_lan else "127.0.0.1"), allow_lan
+
+
 class CliStore:
     def __init__(self) -> None:
         self.data_dir = get_data_dir()
@@ -56,7 +69,7 @@ class CliStore:
             "username": "",
             "password_enc": "",
             "port": DEFAULT_PORT,
-            "allow_lan": True,
+            "allow_lan": False,
             "include_academic": True,
             "auto_refresh": True,
             "auth_token": "",
@@ -156,10 +169,9 @@ def cmd_trust_ca(store: CliStore) -> int:
 
 async def _serve_async(args: argparse.Namespace, store: CliStore) -> None:
     cfg = store.load_config()
-    host = args.host or ("0.0.0.0" if cfg.get("allow_lan", True) else "127.0.0.1")
+    host, allow_lan = resolve_serve_binding(args.host, cfg)
     port = int(args.port or cfg.get("port", DEFAULT_PORT))
     include_academic = not args.no_academic and bool(cfg.get("include_academic", True))
-    allow_lan = host == "0.0.0.0" or bool(cfg.get("allow_lan", True))
     auth_token = cfg.get("auth_token", "")
     if allow_lan and not auth_token:
         auth_token = secrets.token_urlsafe(12)
@@ -207,6 +219,7 @@ async def _serve_async(args: argparse.Namespace, store: CliStore) -> None:
     )
     print(f"FlClash / Clash 订阅链接: {links['sub_url']}", flush=True)
     print(f"FlClash 一键导入深链: {links['flclash_deeplink']}", flush=True)
+    print(f"AI 本地直连接口: http://127.0.0.1:{port}/v1", flush=True)
     print(f"Web 控制台地址: {links['base_url']}/", flush=True)
 
     async def _daily_loop() -> None:
@@ -276,7 +289,7 @@ def main() -> None:
     sub.add_parser("trust-ca", help="安装并信任本地 Root CA 证书（用于校内 HTTPS 网站）")
 
     p_serve = sub.add_parser("serve", help="启动本地校园网网关与订阅服务器")
-    p_serve.add_argument("--host", default="", help="监听地址（默认 127.0.0.1）")
+    p_serve.add_argument("--host", default="", help="监听地址（默认 127.0.0.1，如需局域网共享请传 0.0.0.0）")
     p_serve.add_argument("--port", type=int, default=0, help=f"监听端口（默认 {DEFAULT_PORT}）")
     p_serve.add_argument("--no-auto-refresh", action="store_true", help="禁用后台定时刷新 Cookie")
     p_serve.add_argument("--no-academic", action="store_true", help="默认订阅不包含学术文献库")

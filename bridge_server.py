@@ -335,6 +335,170 @@ def _is_loopback_ip(peer_ip: str) -> bool:
     return peer_ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
 
+def build_sse_events(data: dict, include_usage: bool = True) -> list[bytes]:
+    """将完整 chat.completion JSON 转换为标准 OpenAI chat.completion.chunk SSE 事件列表。
+
+    合工大 WebVPN 会在约 2 秒后截断上游 SSE 流，导致客户端报
+    `malformed server-sent event JSON`；因此对走 WebVPN 的 /v1/chat/completions
+    stream=true 请求改为上游非流式拉完 + 本地合成标准 SSE。
+    """
+    events: list[bytes] = []
+    chunk_id = data.get("id") or f"chatcmpl-{int(time.time())}"
+    created = data.get("created") or int(time.time())
+    model = data.get("model") or ""
+    sys_fp = data.get("system_fingerprint")
+
+    def emit(obj: dict) -> None:
+        if sys_fp is not None and "system_fingerprint" not in obj:
+            obj["system_fingerprint"] = sys_fp
+        events.append(f"data: {json.dumps(obj, ensure_ascii=False)}\n\n".encode("utf-8"))
+
+    for ch_pos, ch in enumerate(data.get("choices") or []):
+        idx = ch.get("index", ch_pos)
+        msg = ch.get("message") or {}
+        role = msg.get("role") or "assistant"
+        finish_reason = ch.get("finish_reason") or "stop"
+
+        emit(
+            {
+                "id": chunk_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [{"index": idx, "delta": {"role": role, "content": ""}, "finish_reason": None}],
+            }
+        )
+
+        reasoning = msg.get("reasoning_content")
+        if reasoning is None:
+            reasoning = msg.get("reasoning")
+        if isinstance(reasoning, str) and reasoning:
+            for i in range(0, len(reasoning), 128):
+                emit(
+                    {
+                        "id": chunk_id,
+                        "object": "chat.completion.chunk",
+                        "created": created,
+                        "model": model,
+                        "choices": [
+                            {
+                                "index": idx,
+                                "delta": {"reasoning_content": reasoning[i : i + 128]},
+                                "finish_reason": None,
+                            }
+                        ],
+                    }
+                )
+
+        content = msg.get("content")
+        if isinstance(content, str) and content:
+            for i in range(0, len(content), 128):
+                emit(
+                    {
+                        "id": chunk_id,
+                        "object": "chat.completion.chunk",
+                        "created": created,
+                        "model": model,
+                        "choices": [{"index": idx, "delta": {"content": content[i : i + 128]}, "finish_reason": None}],
+                    }
+                )
+
+        for tc_idx, tc in enumerate(msg.get("tool_calls") or []):
+            fn = tc.get("function") or {}
+            emit(
+                {
+                    "id": chunk_id,
+                    "object": "chat.completion.chunk",
+                    "created": created,
+                    "model": model,
+                    "choices": [
+                        {
+                            "index": idx,
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": tc_idx,
+                                        "id": tc.get("id") or f"call_{tc_idx}",
+                                        "type": tc.get("type", "function"),
+                                        "function": {"name": fn.get("name", ""), "arguments": ""},
+                                    }
+                                ]
+                            },
+                            "finish_reason": None,
+                        }
+                    ],
+                }
+            )
+            args = fn.get("arguments") or ""
+            if isinstance(args, str) and args:
+                for i in range(0, len(args), 256):
+                    emit(
+                        {
+                            "id": chunk_id,
+                            "object": "chat.completion.chunk",
+                            "created": created,
+                            "model": model,
+                            "choices": [
+                                {
+                                    "index": idx,
+                                    "delta": {
+                                        "tool_calls": [
+                                            {"index": tc_idx, "function": {"arguments": args[i : i + 256]}}
+                                        ]
+                                    },
+                                    "finish_reason": None,
+                                }
+                            ],
+                        }
+                    )
+
+        emit(
+            {
+                "id": chunk_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [{"index": idx, "delta": {}, "finish_reason": finish_reason}],
+            }
+        )
+
+    usage = data.get("usage")
+    if include_usage and usage:
+        emit(
+            {
+                "id": chunk_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [],
+                "usage": usage,
+            }
+        )
+
+    events.append(b"data: [DONE]\n\n")
+    return events
+
+
+def _encode_chunked(data: bytes) -> bytes:
+    return f"{len(data):x}\r\n".encode("ascii") + data + b"\r\n"
+
+
+def _parse_chat_stream_request(method: str, path_qs: str, body: bytes) -> Optional[dict]:
+    """若请求为 /chat/completions 且 stream=true，则返回解析后的 JSON 字典；否则返回 None。"""
+    if method != "POST" or not body:
+        return None
+    clean_path = urlsplit(path_qs).path.rstrip("/")
+    if not clean_path.endswith("/chat/completions"):
+        return None
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except Exception:
+        return None
+    if isinstance(payload, dict) and payload.get("stream") is True:
+        return payload
+    return None
+
+
 class BridgeServer:
     def __init__(
         self,
@@ -623,6 +787,119 @@ class BridgeServer:
 
         await asyncio.gather(_c2u(), _u2c(), return_exceptions=True)
 
+    async def _handle_chat_stream_bridge(
+        self,
+        stream: AsyncStreamAdapter,
+        target_url: str,
+        display_url: str,
+        req_headers: dict[str, str],
+        cookie: str,
+        clean_client_cookie: str,
+        req_json: dict,
+        client_close: bool,
+        t0: float,
+    ) -> bool:
+        """对走 WebVPN 的 /chat/completions stream=true 请求执行非流式拉取 + 心跳 + 标准 SSE 桥接。"""
+        assert self._session is not None
+        include_usage = bool((req_json.get("stream_options") or {}).get("include_usage", True))
+        upstream_json = dict(req_json)
+        upstream_json["stream"] = False
+        upstream_json.pop("stream_options", None)
+        upstream_body = json.dumps(upstream_json, ensure_ascii=False).encode("utf-8")
+
+        head_bytes = (
+            "HTTP/1.1 200 OK\r\n"
+            "Content-Type: text/event-stream; charset=utf-8\r\n"
+            "Cache-Control: no-cache, no-transform\r\n"
+            "Access-Control-Allow-Origin: *\r\n"
+            "X-Accel-Buffering: no\r\n"
+            "Transfer-Encoding: chunked\r\n"
+            f"Connection: {'close' if client_close else 'keep-alive'}\r\n\r\n"
+        ).encode("latin-1")
+        await stream.write(head_bytes)
+        await stream.drain()
+
+        async def _fetch_once() -> tuple[int, bytes]:
+            nonlocal cookie
+            hdrs = dict(req_headers)
+            for attempt in range(2):
+                async with self._session.post(
+                    target_url,
+                    headers=hdrs,
+                    data=upstream_body,
+                    allow_redirects=False,
+                ) as upstream:
+                    loc = upstream.headers.get("Location") or ""
+                    if is_webvpn_login_redirect(upstream.status, loc) and attempt == 0:
+                        new_ck = await self._try_refresh_cookie(cookie)
+                        if new_ck:
+                            cookie = new_ck
+                            hdrs["Cookie"] = f"{cookie}; {clean_client_cookie}" if clean_client_cookie else cookie
+                            continue
+                        err_bytes = json.dumps(
+                            {"error": {"message": "WebVPN 登录态已过期，请刷新或重新登录。", "type": "webvpn_auth_error", "code": 401}},
+                            ensure_ascii=False,
+                        ).encode("utf-8")
+                        return 401, err_bytes
+                    return upstream.status, await upstream.read()
+            return 502, b'{"error":{"message":"WebVPN auth retry exhausted"}}'
+
+        task = asyncio.create_task(_fetch_once())
+        sent_bytes = 0
+        try:
+            while not task.done():
+                done, _ = await asyncio.wait({task}, timeout=2.0)
+                if not done:
+                    ka = b": keepalive\n\n"
+                    await stream.write(_encode_chunked(ka))
+                    await stream.drain()
+                    sent_bytes += len(ka)
+
+            status, raw = await task
+            if status != 200:
+                err_text = raw.decode("utf-8", errors="replace")
+                err_payload = {
+                    "error": {
+                        "message": f"Upstream HTTP {status}: {err_text}",
+                        "type": "upstream_error",
+                        "code": status,
+                    }
+                }
+                chunk = f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n".encode("utf-8")
+                await stream.write(_encode_chunked(chunk))
+                await stream.write(_encode_chunked(b"data: [DONE]\n\n"))
+                await stream.write(b"0\r\n\r\n")
+                await stream.drain()
+                ms = int((time.monotonic() - t0) * 1000)
+                self._record_traffic("POST", display_url, status, ms, sent_bytes + len(chunk))
+                return not client_close
+
+            data = json.loads(raw.decode("utf-8"))
+            for ev in build_sse_events(data, include_usage=include_usage):
+                await stream.write(_encode_chunked(ev))
+                sent_bytes += len(ev)
+            await stream.write(b"0\r\n\r\n")
+            await stream.drain()
+            ms = int((time.monotonic() - t0) * 1000)
+            self._record_traffic("POST", display_url, 200, ms, sent_bytes)
+            return not client_close
+        except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+            task.cancel()
+            return False
+        except Exception as e:
+            self._log(f"[SSE桥接异常] {display_url} -> {e or type(e).__name__}")
+            try:
+                err_payload = {"error": {"message": str(e or type(e).__name__), "type": "proxy_error"}}
+                await stream.write(_encode_chunked(f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n".encode("utf-8")))
+                await stream.write(_encode_chunked(b"data: [DONE]\n\n"))
+                await stream.write(b"0\r\n\r\n")
+                await stream.drain()
+            except Exception:
+                pass
+            ms = int((time.monotonic() - t0) * 1000)
+            self._record_traffic("POST", display_url, 502, ms, sent_bytes)
+            return False
+
     async def _forward_http_exchange(
         self,
         stream: AsyncStreamAdapter,
@@ -704,6 +981,21 @@ class BridgeServer:
         display_url = f"{scheme}://{host}" + (
             f":{port}" if not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)) else ""
         ) + path_qs
+
+        if via_webvpn:
+            chat_stream_req = _parse_chat_stream_request(method, path_qs, body)
+            if chat_stream_req is not None:
+                return await self._handle_chat_stream_bridge(
+                    stream=stream,
+                    target_url=target_url,
+                    display_url=display_url,
+                    req_headers=req_headers,
+                    cookie=cookie,
+                    clean_client_cookie=clean_client_cookie,
+                    req_json=chat_stream_req,
+                    client_close=client_close,
+                    t0=t0,
+                )
 
         for attempt in range(2):
             try:

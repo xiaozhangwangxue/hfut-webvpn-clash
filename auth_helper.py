@@ -54,6 +54,16 @@ def get_resource_path(rel_path: str) -> Path:
 
 
 def get_data_dir() -> Path:
+    override = os.environ.get("HFUT_DATA_DIR", "").strip()
+    if override:
+        data_dir = Path(override).expanduser()
+        data_dir.mkdir(parents=True, exist_ok=True)
+        if sys.platform != "win32":
+            try:
+                os.chmod(data_dir, 0o700)
+            except Exception:
+                pass
+        return data_dir
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
     elif sys.platform == "darwin":

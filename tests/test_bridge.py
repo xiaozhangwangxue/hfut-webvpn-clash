@@ -606,6 +606,12 @@ class TestCampusBridge(unittest.TestCase):
             dsh_creds = (home / ".dsh" / ".credentials.yaml").read_text("utf-8")
             self.assertIn("OPENAI_COMPATIBLE_API_KEY: sk-test-first", dsh_creds)
             self.assertIn("OTHER_REF: keep-me", dsh_creds)
+            import yaml
+
+            dsh_patch = yaml.safe_load((home / ".dsh" / "profiles" / "desktop" / "cordis.patch.yml").read_text("utf-8"))
+            pi_ai = next(item for item in dsh_patch if item.get("id") == "llm-pi-ai")
+            dsh_models = pi_ai["config"]["providers"]["openai-compatible"]["models"]
+            self.assertTrue(all(m.get("input") == ["text"] for m in dsh_models))
 
             # WorkBuddy checks
             wb_doc = json.loads((home / ".workbuddy" / "models.json").read_text("utf-8"))
@@ -636,6 +642,141 @@ class TestCampusBridge(unittest.TestCase):
                 self.assertEqual(p.read_bytes(), orig_bytes, f"Mismatch after restore for {p}")
             # Newly created zcode provider_config.json did not exist originally -> deleted cleanly
             self.assertFalse((home / ".zcode" / "v2" / "provider_config.json").exists())
+
+    def test_data_dir_override_and_cli_host_binding(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            custom_dir = Path(tmp) / "sandbox-data"
+            old_val = os.environ.get("HFUT_DATA_DIR")
+            os.environ["HFUT_DATA_DIR"] = str(custom_dir)
+            try:
+                resolved = auth_helper.get_data_dir()
+                self.assertEqual(resolved, custom_dir)
+                self.assertTrue(custom_dir.is_dir())
+            finally:
+                if old_val is None:
+                    os.environ.pop("HFUT_DATA_DIR", None)
+                else:
+                    os.environ["HFUT_DATA_DIR"] = old_val
+
+        # Even if config saved allow_lan=True, explicit --host 127.0.0.1 must disable allow_lan
+        self.assertEqual(cli.resolve_serve_binding("127.0.0.1", {"allow_lan": True}), ("127.0.0.1", False))
+        self.assertEqual(cli.resolve_serve_binding("0.0.0.0", {"allow_lan": False}), ("0.0.0.0", True))
+        self.assertEqual(cli.resolve_serve_binding("", {"allow_lan": False}), ("127.0.0.1", False))
+        self.assertEqual(cli.resolve_serve_binding("", {"allow_lan": True}), ("0.0.0.0", True))
+
+    def test_sse_bridge_events_and_end_to_end(self):
+        events = bridge_server.build_sse_events(
+            {
+                "id": "chatcmpl-test",
+                "created": 123456,
+                "model": "DeepSeek-V4.1-Flash",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "reasoning_content": "先想一步",
+                            "content": "OK",
+                            "tool_calls": [
+                                {"id": "call_1", "type": "function", "function": {"name": "ping", "arguments": "{}"}}
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7},
+            },
+            include_usage=True,
+        )
+        self.assertEqual(events[-1], b"data: [DONE]\n\n")
+        parsed = [json.loads(ev.decode("utf-8")[6:].strip()) for ev in events[:-1]]
+        self.assertTrue(any(p["choices"] and p["choices"][0]["delta"].get("reasoning_content") == "先想一步" for p in parsed))
+        self.assertTrue(any(p["choices"] and p["choices"][0]["delta"].get("content") == "OK" for p in parsed))
+        self.assertTrue(any(p["choices"] and p["choices"][0]["delta"].get("tool_calls") for p in parsed))
+        self.assertEqual(parsed[-1]["usage"]["total_tokens"], 7)
+
+        async def _run() -> None:
+            mock_port = _free_port()
+            bridge_port = _free_port()
+            seen_upstream = {}
+            enc_intranet = wrdvpn_cipher.wrd_encrypt_host("172.31.243.207")
+
+            with tempfile.TemporaryDirectory() as tmp:
+                cm = cert_manager.CertManager(Path(tmp))
+                mock_ssl = cm.get_server_ssl_context("127.0.0.1")
+
+                async def mock_vpn(request: web.Request) -> web.Response:
+                    if request.path == f"/http/{enc_intranet}/v1/chat/completions":
+                        seen_upstream["body"] = await request.json()
+                        await asyncio.sleep(0.05)
+                        return web.json_response(
+                            {
+                                "id": "chatcmpl-e2e",
+                                "created": 1,
+                                "model": "DeepSeek-V4.1-Flash",
+                                "choices": [
+                                    {"index": 0, "message": {"role": "assistant", "content": "bridge-ok"}, "finish_reason": "stop"}
+                                ],
+                                "usage": {"prompt_tokens": 2, "completion_tokens": 2, "total_tokens": 4},
+                            }
+                        )
+                    return web.Response(status=404)
+
+                app = web.Application()
+                app.router.add_route("*", "/{tail:.*}", mock_vpn)
+                runner = web.AppRunner(app)
+                await runner.setup()
+                site = web.TCPSite(runner, "127.0.0.1", mock_port, ssl_context=mock_ssl)
+                await site.start()
+
+                orig_origin = wrdvpn_cipher.WEBVPN_ORIGIN
+                orig_bs_origin = bridge_server.WEBVPN_ORIGIN
+                wrdvpn_cipher.WEBVPN_ORIGIN = f"https://127.0.0.1:{mock_port}"
+                bridge_server.WEBVPN_ORIGIN = f"https://127.0.0.1:{mock_port}"
+                server = bridge_server.BridgeServer(
+                    get_cookie=lambda: "wengine_vpn_ticketwebvpn_hfut_edu_cn=TEST_CK",
+                    cert_manager=cm,
+                    webvpn_ip="127.0.0.1",
+                )
+                await server.start("127.0.0.1", bridge_port)
+                server._session._connector._ssl = ssl.create_default_context(cafile=str(cm.ca_cert_path))
+                try:
+                    def _call_sse() -> tuple[int, str, str]:
+                        opener = build_opener(ProxyHandler({}))
+                        req = Request(
+                            f"http://127.0.0.1:{bridge_port}/v1/chat/completions",
+                            data=json.dumps(
+                                {
+                                    "model": "DeepSeek-V4.1-Flash",
+                                    "messages": [{"role": "user", "content": "hi"}],
+                                    "stream": True,
+                                }
+                            ).encode("utf-8"),
+                            headers={"Content-Type": "application/json", "Authorization": "Bearer sk-x"},
+                            method="POST",
+                        )
+                        with opener.open(req, timeout=10) as resp:
+                            return resp.status, resp.headers.get("Content-Type", ""), resp.read().decode("utf-8")
+
+                    status, ctype, raw_sse = await asyncio.to_thread(_call_sse)
+                    self.assertEqual(status, 200)
+                    self.assertIn("text/event-stream", ctype)
+                    self.assertIs(seen_upstream["body"]["stream"], False)
+                    self.assertNotIn("stream_options", seen_upstream["body"])
+                    data_lines = [ln[6:].strip() for ln in raw_sse.splitlines() if ln.startswith("data: ")]
+                    self.assertEqual(data_lines[-1], "[DONE]")
+                    chunks = [json.loads(d) for d in data_lines[:-1]]
+                    text = "".join((c["choices"][0]["delta"].get("content") or "") for c in chunks if c.get("choices"))
+                    self.assertEqual(text, "bridge-ok")
+                finally:
+                    await server.stop()
+                    await runner.cleanup()
+                    wrdvpn_cipher.WEBVPN_ORIGIN = orig_origin
+                    bridge_server.WEBVPN_ORIGIN = orig_bs_origin
+
+        asyncio.run(_run())
 
 
 if __name__ == "__main__":
